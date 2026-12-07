@@ -29,6 +29,7 @@ SEG_ORDER = [11, 9, 7, 5, 3, 1, 0, 2, 4, 6, 8, 10, 12]  # ordem no espectro
 
 # C/N mínimo (AWGN) para BER 2e-4 após Viterbi — ARIB STD-B31 / ABNT NBR 15601
 CN_REQUIRED = {
+    "DQPSK 1/2": 6.2, "DQPSK 2/3": 7.7, "DQPSK 3/4": 8.7, "DQPSK 5/6": 9.6, "DQPSK 7/8": 10.4,
     "QPSK 1/2": 4.9, "QPSK 2/3": 6.6, "QPSK 3/4": 7.5, "QPSK 5/6": 8.5, "QPSK 7/8": 9.1,
     "16QAM 1/2": 11.5, "16QAM 2/3": 13.5, "16QAM 3/4": 14.6, "16QAM 5/6": 15.6, "16QAM 7/8": 16.2,
     "64QAM 1/2": 16.5, "64QAM 2/3": 18.7, "64QAM 3/4": 20.1, "64QAM 5/6": 21.3, "64QAM 7/8": 22.0,
@@ -196,6 +197,94 @@ def measure_mer(x, rate, max_points=1500):
 
 
 # --------------------------------------------------------------------------
+# TMCC: parâmetros de transmissão enviados pela própria emissora
+# --------------------------------------------------------------------------
+TMCC_SYNC0 = np.array([int(c) for c in "0011010111101110"])
+TMCC_SYNC1 = 1 - TMCC_SYNC0
+TMCC_MOD = {0: "DQPSK", 1: "QPSK", 2: "16QAM", 3: "64QAM"}
+TMCC_TAXA = {0: "1/2", 1: "2/3", 2: "3/4", 3: "5/6", 4: "7/8"}
+
+
+def _bits(b):
+    v = 0
+    for x in b:
+        v = (v << 1) | int(x)
+    return v
+
+
+def _parse_tmcc(B):
+    """B: 204 bits (B0..B203) de um quadro TMCC. Devolve as camadas ou None."""
+    camadas, total = {}, 0
+    for i, nome in enumerate("ABC"):
+        o = 28 + 13 * i
+        mod, taxa, il, seg = _bits(B[o:o + 3]), _bits(B[o + 3:o + 6]), _bits(B[o + 6:o + 9]), _bits(B[o + 9:o + 13])
+        if mod == 7 and taxa == 7 and seg == 15:
+            camadas[nome] = None                       # camada não usada
+            continue
+        if mod not in TMCC_MOD or taxa not in TMCC_TAXA or not 1 <= seg <= 13:
+            return None
+        total += seg
+        camadas[nome] = {"modulacao": TMCC_MOD[mod], "taxa": TMCC_TAXA[taxa], "segmentos": seg,
+                         "entrelacamento": il, "nome": f"{TMCC_MOD[mod]} {TMCC_TAXA[taxa]}"}
+    if total != 13 or not camadas.get("A"):
+        return None
+    principal = max((n for n in "ABC" if camadas.get(n)), key=lambda n: camadas[n]["segmentos"])
+    return {"camadas": camadas, "parcial": bool(B[27]), "principal": principal,
+            "modulacao": camadas[principal]["nome"], "sistema": _bits(B[20:22])}
+
+
+def decode_tmcc(x, rate):
+    """Lê o TMCC (precisa de ~0,5 s de sinal para ter um quadro inteiro no modo 3)."""
+    fr = Fraction(512_000_000, 63 * 4 * int(round(rate))).limit_denominator(5000)
+    y = resample_poly(x - np.mean(x), fr.numerator, fr.denominator).astype(np.complex64)
+    det = _detect_mode_gi(y)
+    if det is None or det["metric"] < 0.25:
+        return None
+    nu, ng = det["nu"], det["ng"]
+    ns = nu + ng
+    cfo = -np.angle(det["corr"]) / (2 * np.pi) * FS_Q / nu
+    y = y * np.exp(-2j * np.pi * cfo * np.arange(len(y)) / FS_Q).astype(np.complex64)
+    u0 = (det["start"] + ng - ng // 4) % ns
+    starts = np.arange(u0, len(y) - nu, ns)
+    if len(starts) < 210:
+        return None
+    Y = np.fft.fftshift(np.fft.fft(np.stack([y[s: s + nu] for s in starts]), axis=1), axes=1)
+    k = np.arange(nu)
+    Y = Y[:, (np.abs(k - nu // 2) < 0.85 * nu / 2) & (np.abs(k - nu // 2) > 1)]
+    Z = Y[1:] * np.conj(Y[:-1])
+    Z = Z * np.exp(-1j * np.angle((Z ** 4).sum(axis=1)) / 4)[:, None]    # fase comum
+    # portadoras DBPSK (TMCC/AC/CP): diferença sempre sobre o eixo real
+    score = np.abs((Z ** 2).mean(axis=0)) / (np.abs(Z) ** 2).mean(axis=0)
+    cand = np.where(score > 0.5)[0]
+    if len(cand) == 0:
+        return None
+    bits = (Z[:, cand].real < 0).astype(np.int8).T                       # bit do símbolo n+1
+    bits = bits[bits.std(axis=1) > 0.1]                                   # descarta piloto contínuo
+    if len(bits) == 0:
+        return None
+    M = bits.shape[1] + 1
+    bs = np.concatenate([np.zeros((len(bits), 1), np.int8), bits], axis=1)  # bs[:, n] = B do símbolo n
+    melhor = None
+    for s0 in range(0, M - 204 + 1):
+        janela = bs[:, s0 + 1: s0 + 17]
+        ok = (np.abs(janela - TMCC_SYNC0).sum(axis=1) <= 1) | (np.abs(janela - TMCC_SYNC1).sum(axis=1) <= 1)
+        n = int(ok.sum())
+        if n and (melhor is None or n > melhor[0]):
+            melhor = (n, s0, ok)
+    if melhor is None:
+        return None
+    n, s0, ok = melhor
+    quadro = bs[ok, s0: s0 + 204]
+    B = (quadro.mean(axis=0) > 0.5).astype(int)                           # voto entre portadoras
+    r = _parse_tmcc(B) or _parse_tmcc(1 - B)                              # tolera polaridade invertida
+    if r:
+        r["portadoras_tmcc"] = n
+        r["modo"] = det["mode"]
+        r["gi"] = GI_TXT[det["gi"]]
+    return r
+
+
+# --------------------------------------------------------------------------
 # BER estimado a partir do MER (AWGN, mapeamento Gray)
 # --------------------------------------------------------------------------
 def _q(x):
@@ -205,6 +294,7 @@ def _q(x):
 def ber_from_mer(mer_db):
     s = 10 ** (mer_db / 10)
     return {
+        "DQPSK": float(_q(np.sqrt(s / 10 ** 0.23))),        # ~2,3 dB pior que QPSK
         "QPSK": float(_q(np.sqrt(s))),
         "16QAM": float(0.75 * _q(np.sqrt(s / 5))),
         "64QAM": float(7 / 12 * _q(np.sqrt(s / 21))),
@@ -265,7 +355,8 @@ class ISDBTSimSource:
     com ruído AWGN, eco de multipercurso, desvio de frequência e ADC limitado."""
 
     def __init__(self, ch_freq, rate, gain=20.0, cn_db=28.0, mode=3, gi=1 / 8,
-                 cfo_hz=380.0, echo=(0.2, 1.5e-6), nsym=200, seed=1):
+                 cfo_hz=380.0, echo=(0.2, 1.5e-6), nsym=408, seed=1,
+                 camadas=(("QPSK", "2/3", 1), ("64QAM", "3/4", 12))):
         self.name = "Simulação ISDB-T"
         self.ch_freq = ch_freq
         self.freq = ch_freq
@@ -291,6 +382,30 @@ class ISDBTSimSource:
         pos = (k - total // 2) % N
         wk = 1 - 2 * rng.integers(0, 2, total)            # PRBS dos pilotos (BPSK)
         qam64 = (np.arange(8) * 2 - 7) / np.sqrt(42)
+        # TMCC: 204 bits por quadro (sincronismo alternado, parâmetros das camadas)
+        inv_mod = {v: k for k, v in TMCC_MOD.items()}
+        inv_tx = {v: k for k, v in TMCC_TAXA.items()}
+        info = [0, 0] + [1, 1, 1, 1] + [0] + [1]          # sistema, contagem, alarme, recepção parcial
+        for i in range(3):
+            if i < len(camadas):
+                m_, t_, sg = camadas[i]
+                info += [int(b) for b in f"{inv_mod[m_]:03b}{inv_tx[t_]:03b}{2:03b}{sg:04b}"]
+            else:
+                info += [1] * 13
+        info += info[7:47] + [1] * 15                      # próxima configuração + reservados
+        assert len(info) == 102
+        quadros = []
+        for f in range(int(np.ceil(nsym / 204))):
+            sync = TMCC_SYNC0 if f % 2 == 0 else TMCC_SYNC1
+            quadros.append(np.array([0] + list(sync) + [1, 1, 1] + info + list(rng.integers(0, 2, 82))))
+        tmcc_bits = np.concatenate(quadros)
+        tmcc_pos = {3: [70, 133, 233, 410], 2: [35, 79, 163, 206], 1: [10, 49, 61, 85]}[mode]
+        ac_pos = {3: [10, 28, 161, 191, 277, 316, 335, 425], 2: [10, 28, 112, 166], 1: [7, 89]}[mode]
+        seg_desl = (np.arange(13) * segc)
+        tmcc_k = np.concatenate([seg_desl[j] + np.array(tmcc_pos) for j in range(13)])
+        ac_k = np.concatenate([seg_desl[j] + np.array(ac_pos) for j in range(13)])
+        fase_tmcc = np.ones(len(tmcc_k))
+        fase_ac = np.ones(len(ac_k))
         X = np.zeros((nsym, N), np.complex64)
         for n in range(nsym):
             v = np.where(segnum == 0,
@@ -299,6 +414,11 @@ class ISDBTSimSource:
             sp = kseg % 12 == 3 * (n % 4)
             v = np.where(sp, 4 / 3 * wk, v)
             v[-1] = 4 / 3 * wk[-1]                          # piloto contínuo da borda
+            b = tmcc_bits[n]
+            fase_tmcc = (2 * wk[tmcc_k] - 1) * 1.0 if n % 204 == 0 else fase_tmcc * (1 - 2 * b)
+            fase_ac = (2 * wk[ac_k] - 1) * 1.0 if n % 204 == 0 else fase_ac * (1 - 2 * rng.integers(0, 2, len(ac_k)))
+            v[tmcc_k] = 4 / 3 * fase_tmcc
+            v[ac_k] = 4 / 3 * fase_ac
             X[n, pos] = v
         x = np.fft.ifft(X, axis=1) * N / np.sqrt(total)
         x = np.concatenate([x[:, -ng:], x], axis=1).ravel()
@@ -321,12 +441,8 @@ class ISDBTSimSource:
 
     def read(self, n):
         m = int(np.ceil(n * self.down / self.up)) + 512
-        if m > len(self.buf):
-            reps = int(np.ceil(m / len(self.buf)))
-            src = np.tile(self.buf, reps)[:m]
-        else:
-            s = int(self.rng.integers(0, len(self.buf) - m))
-            src = self.buf[s: s + m]
+        s = int(self.rng.integers(0, len(self.buf)))
+        src = np.take(self.buf, np.arange(s, s + m), mode="wrap")   # buffer cíclico (2 quadros)
         t = np.arange(m) / self.fs2
         off = self.ch_freq - self.freq + self.cfo
         x = src * np.exp(2j * np.pi * off * t).astype(np.complex64)

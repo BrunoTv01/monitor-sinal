@@ -128,6 +128,8 @@ class Monitor:
         self.freq, self.rate, self.gain_cfg, self.cal = freq, rate, gain, cal
         self.ppm, self.device, self.sim, self.sim_cn = ppm, device, sim, sim_cn
         self.gps = gps
+        self.tmcc = None                 # camadas detectadas no sinal (TMCC)
+        self.tmcc_t = 0.0                # quando tentar ler o TMCC de novo
         self.reg = registro.Registro(pasta_dados) if pasta_dados else None
         if self.gps:
             self.gps.definir_sim(sim)
@@ -173,6 +175,7 @@ class Monitor:
         if "freq" in p:
             self.freq = p["freq"]
             self.history.clear()
+            self.tmcc, self.tmcc_t = None, 0.0
             ch = isdbt.freq_to_channel(self.freq)
             self.event(f"Sintonia alterada para {'canal ' + str(ch) if ch else ''} {self.freq/1e6:.3f} MHz")
             if self.src:
@@ -208,6 +211,7 @@ class Monitor:
 
     # ---- receptor ----------------------------------------------------------
     def _close_source(self):
+        self.tmcc, self.tmcc_t = None, 0.0
         if self.src is not None:
             self.src.close()
         self.src = None
@@ -272,15 +276,48 @@ class Monitor:
                 time.sleep(2)
                 continue
             self.status = SIMULACAO if self.sim else COLETANDO
+            if r["mer"].get("locked") and time.time() >= self.tmcc_t:
+                self._ler_tmcc()
+            r["modulacao"] = self.modulacao()
             self.n_meas += 1
             self.n_meas_total += 1
             self.last_meas = time.time()
             if self.reg:
                 try:
-                    self.reg.gravar(r, self.freq, pos, "simulacao" if self.sim else "receptor")
+                    self.reg.gravar(r, self.freq, pos, "simulacao" if self.sim else "receptor",
+                                    r["modulacao"]["nome"])
                 except Exception as e:
                     self.event(f"Erro ao gravar medição: {e}", "erro")
             self._publish(r)
+
+    def _ler_tmcc(self):
+        """Lê o TMCC (~0,5 s de sinal) para saber modulação/taxa de cada camada."""
+        try:
+            x = self.src.read(int(self.rate * 0.55) // 4096 * 4096)
+            r = isdbt.decode_tmcc(x, self.rate)
+        except Exception:
+            r = None                     # se o receptor caiu, a próxima medição detecta
+        if r:
+            novo = self.tmcc is None or self.tmcc["camadas"] != r["camadas"]
+            r["lido_em"] = time.time()
+            self.tmcc = r
+            self.tmcc_t = time.time() + 300                       # confere de novo a cada 5 min
+            if novo:
+                cams = " · ".join(f"{n}: {c['nome']} ({c['segmentos']} seg)" for n, c in r["camadas"].items() if c)
+                self.event(f"Modulação detectada no sinal — {cams}", "ok")
+        else:
+            self.tmcc_t = time.time() + 20                        # tenta de novo em 20 s
+            if self.tmcc is None and not getattr(self, "_aviso_tmcc", False):
+                self._aviso_tmcc = True
+                self.event("Ainda não foi possível ler a modulação no sinal (TMCC); usando 64QAM 3/4 até detectar", "aviso")
+
+    def modulacao(self):
+        if self.tmcc:
+            nome = self.tmcc["modulacao"]
+            cam = self.tmcc["camadas"][self.tmcc["principal"]]
+            return {"nome": nome, "req": isdbt.CN_REQUIRED.get(nome, 20.1), "auto": True,
+                    "camada": self.tmcc["principal"], "segmentos": cam["segmentos"], "tipo": cam["modulacao"]}
+        return {"nome": "64QAM 3/4", "req": 20.1, "auto": False, "camada": "B", "segmentos": None, "tipo": "64QAM"}
 
     def _perda_simulada(self, pos):
         """No modo demonstração, o nível cai com a distância de um transmissor fictício."""
@@ -307,6 +344,8 @@ class Monitor:
                 "gain_db": self.src.gain if self.src else self.gain_cfg,
                 "cal_db": round(self.cal, 2),
                 "cn_required": isdbt.CN_REQUIRED,
+                "tmcc": self.tmcc,
+                "modulacao": self.modulacao(),
                 "error": None,
             })
             if r is not None:

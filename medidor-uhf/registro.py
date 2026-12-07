@@ -25,7 +25,7 @@ import isdbt
 
 COLS_PADRAO = ["CH", "layer", "freq", "guard interval", "NIVEL", "C/N", "MER", "CBER", "VBER",
                "Date", "Hour", "LAT", "LONG", "SINAL"]
-COLS_EXTRA = ["dBuV_75ohm", "Qualidade", "Margem_dB", "Modo", "Desvio_Hz", "Lat_graus", "Lon_graus",
+COLS_EXTRA = ["dBuV_75ohm", "Qualidade", "Margem_dB", "Modulacao", "Modo", "Desvio_Hz", "Lat_graus", "Lon_graus",
               "Velocidade_kmh", "Satelites", "Posicao", "Fonte_sinal", "Trajeto"]
 COLUNAS = COLS_PADRAO + COLS_EXTRA
 
@@ -68,8 +68,8 @@ def montar_linha(r, freq, pos, fonte_sinal, trajeto="", modulacao_ref="64QAM 3/4
     ber = r.get("ber") or {}
     ch = isdbt.freq_to_channel(freq)
     mer_db = mer.get("mer_db") if mer.get("locked") else None
-    margem = None if mer_db is None else mer_db - isdbt.CN_REQUIRED[modulacao_ref]
-    cber = ber.get("64QAM")
+    margem = None if mer_db is None else mer_db - isdbt.CN_REQUIRED.get(modulacao_ref, 20.1)
+    cber = ber.get(modulacao_ref.split()[0], ber.get("64QAM"))
     lat = pos.get("lat") if pos else None
     lon = pos.get("lon") if pos else None
     lt = time.localtime(t)
@@ -91,6 +91,7 @@ def montar_linha(r, freq, pos, fonte_sinal, trajeto="", modulacao_ref="64QAM 3/4
         "dBuV_75ohm": num(r.get("level_dbuv_75"), 1),
         "Qualidade": qualidade(margem),
         "Margem_dB": num(margem, 1),
+        "Modulacao": modulacao_ref,
         "Modo": str(mer.get("mode", "")) if mer.get("locked") else "",
         "Desvio_Hz": num(mer.get("cfo_hz"), 0) if mer.get("locked") else "",
         "Lat_graus": num(lat, 6),
@@ -144,7 +145,7 @@ class Registro:
         self._fechar_trajetos_abertos()
 
     # ---- medições ------------------------------------------------------------------
-    def gravar(self, r, freq, pos, fonte_sinal):
+    def gravar(self, r, freq, pos, fonte_sinal, modulacao="64QAM 3/4"):
         with self.lock:
             hoje = time.strftime("%Y-%m-%d")
             if hoje != self.dia:
@@ -153,7 +154,7 @@ class Registro:
                 self.arq_dia = ArquivoCSV(os.path.join(self.pasta_dia, hoje + ".csv"))
                 self.dia = hoje
             nome_traj = self.traj["nome"] if self.traj else ""
-            linha = montar_linha(r, freq, pos, fonte_sinal, nome_traj)
+            linha = montar_linha(r, freq, pos, fonte_sinal, nome_traj, modulacao)
             self.arq_dia.gravar(linha)
             if self.traj:
                 self.arq_traj.gravar(linha)
@@ -277,7 +278,7 @@ def ler_pontos(caminho_csv):
                 "nivel": _f(row.get("NIVEL")), "dbuv": _f(row.get("dBuV_75ohm")),
                 "cn": _f(row.get("C/N")), "mer": _f(row.get("MER")), "cber": _f(row.get("CBER")),
                 "sinal": row.get("SINAL", ""), "qualidade": row.get("Qualidade", ""),
-                "margem": _f(row.get("Margem_dB")),
+                "margem": _f(row.get("Margem_dB")), "modulacao": row.get("Modulacao", ""),
                 "lat": _f(row.get("Lat_graus")), "lon": _f(row.get("Lon_graus")),
                 "lat_gm": row.get("LAT", ""), "lon_gm": row.get("LONG", ""),
                 "vel": _f(row.get("Velocidade_kmh")), "canal": row.get("CH", ""),
@@ -307,10 +308,13 @@ def relatorio(meta, caminho_csv):
     n = len(pts)
     cont = {c: sum(1 for p in pts if p["sinal"] == c) for c in CLASSES}
     qual = {q: sum(1 for p in pts if p["qualidade"] == q) for q in ["OTIMO", "BOM", "NO LIMITE", "FALHA", "SEM SINAL"]}
+    mods = [p["modulacao"] for p in pts if p.get("modulacao")]
+    modulacao = max(set(mods), key=mods.count) if mods else "64QAM 3/4"
     piores = sorted([p for p in pts if p["nivel"] is not None], key=lambda p: p["nivel"])[:15]
     fim = meta.get("fim") or time.time()
     return {
         "meta": meta,
+        "modulacao": modulacao,
         "resumo": {
             "pontos": n,
             "pontos_gps": sum(1 for p in pts if p["lat"] is not None),

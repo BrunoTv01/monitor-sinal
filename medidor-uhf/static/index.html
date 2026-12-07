@@ -162,8 +162,8 @@
       </div>
       <div class="panel">
         <h2>Qualidade do serviço</h2>
-        <div class="row"><span class="muted">Modulação/código da camada principal</span>
-          <select id="modSel"></select></div>
+        <table id="camadas"><tr><td colspan="2" class="muted">aguardando sinal…</td></tr></table>
+        <div class="muted" id="modInfo" style="margin-top:6px;font-size:12px"></div>
         <div class="row" style="justify-content:space-between">
           <span>Margem (MER − C/N mínimo): <b id="margin">--</b> dB</span>
           <span class="badge" id="quality">--</span></div>
@@ -191,7 +191,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let paused = false, lastTs = 0, first = true, cnReq = {};
+let paused = false, lastTs = 0, first = true;
 const fmt = (v, d = 1) => (v === null || v === undefined || isNaN(v)) ? '--' : Number(v).toFixed(d);
 const fmtBer = b => b === null || b === undefined ? '--' : b < 1e-12 ? '< 1e-12' : b.toExponential(1);
 const color = c => ({ ok: '#3fb950', warn: '#d29922', bad: '#f85149' })[c] || '#8b949e';
@@ -273,7 +273,8 @@ function bar(id, frac, cls) { const b = $(id); b.style.width = Math.max(0, Math.
 
 function update(d) {
   const m = d.metrics, mer = m.mer || {}, locked = mer.locked;
-  const req = cnReq[$('modSel').value] ?? 20.1, mod = $('modSel').value.split(' ')[0];
+  const md = d.modulacao || { nome: '64QAM 3/4', req: 20.1, auto: false, tipo: '64QAM' };
+  const req = md.req, mod = md.tipo;
 
   $('dbuv').textContent = fmt(m.level_dbuv_75); $('dbm').textContent = fmt(m.power_dbm); $('dbuv50').textContent = fmt(m.level_dbuv_50);
   const lc = m.level_dbuv_75 < 35 ? 'bad' : m.level_dbuv_75 < 45 ? 'warn' : m.level_dbuv_75 > 85 ? 'warn' : 'ok';
@@ -282,7 +283,7 @@ function update(d) {
 
   $('cn').textContent = fmt(m.cn_db);
   const cc = m.cn_db === null ? 'bad' : m.cn_db >= req + 6 ? 'ok' : m.cn_db >= req + 3 ? 'warn' : 'bad';
-  $('cnTxt').textContent = m.shoulder_db < 6 ? 'guarda ocupada: valor aproximado' : `mínimo ${req} dB (${$('modSel').value})`;
+  $('cnTxt').textContent = m.shoulder_db < 6 ? 'guarda ocupada: valor aproximado' : `mínimo ${req} dB (${md.nome})`;
   setCard('cCN', cc); bar('cnBar', (m.cn_db ?? 0) / 40, cc);
 
   $('mer').textContent = locked ? fmt(mer.mer_db) : '--';
@@ -291,6 +292,13 @@ function update(d) {
   setCard('cMER', mc); bar('merBar', locked ? mer.mer_db / 40 : 0, mc);
 
   const ber = m.ber ? m.ber[mod] : null; $('berMod').textContent = mod;
+  const cams = d.tmcc && d.tmcc.camadas;
+  $('camadas').innerHTML = cams ? Object.entries(cams).filter(([, c]) => c).map(([n, c]) =>
+      `<tr><td>Camada ${n}${n === d.tmcc.principal ? ' <b style="color:#58a6ff">(principal)</b>' : ''}</td>
+       <td>${c.nome} · ${c.segmentos} seg · mín. ${d.cn_required[c.nome] ?? '?'} dB</td></tr>`).join('')
+    : `<tr><td>Camada principal</td><td>${md.nome} <span class="muted">(padrão)</span></td></tr>`;
+  $('modInfo').textContent = md.auto ? `Lido automaticamente do sinal da emissora (TMCC) às ${new Date(d.tmcc.lido_em * 1000).toLocaleTimeString('pt-BR')}.`
+    : 'Detectando a modulação no sinal da emissora (TMCC)…';
   $('ber').textContent = fmtBer(ber); $('berq').textContent = fmtBer(m.ber ? m.ber.QPSK : null);
   setCard('cBER', ber === null ? 'bad' : ber < 2e-4 ? 'ok' : ber < 1e-2 ? 'warn' : 'bad');
 
@@ -378,11 +386,6 @@ async function poll() {
   if (!paused) {
     try {
       const d = await (await fetch('/api/data', { cache: 'no-store' })).json();
-      if (d.cn_required && !Object.keys(cnReq).length) {
-        cnReq = d.cn_required;
-        for (const k of Object.keys(cnReq)) $('modSel').add(new Option(`${k} (${cnReq[k]} dB)`, k));
-        $('modSel').value = '64QAM 3/4';
-      }
       if (d.sistema) updateSystem(d);
       if (!d.metrics && !emptyDrawn) { emptyDrawn = true;
         for (const id of ['spec', 'const', 'hist']) { const [x, w, h] = canvas(id); x.fillStyle = '#8b949e'; x.font = '13px system-ui';
@@ -405,7 +408,6 @@ $('apply').onclick = () => {
 $('chSel').onchange = () => { if ($('chSel').value) $('fIn').value = ''; };
 $('calBtn').onclick = () => { const v = parseFloat($('refIn').value); if (isNaN(v)) return alert('Informe o nível injetado em dBm');
   post({ cal_ref_dbm: v }); };
-$('modSel').onchange = () => { lastTs = 0; };
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Continuar tela' : 'Pausar tela'; };
 const toggleDemo = () => post({ simulacao: !(sysState && sysState.sim) });
 $('demo').onclick = toggleDemo; $('bDemo').onclick = toggleDemo;

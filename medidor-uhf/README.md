@@ -10,8 +10,11 @@ Coleta o sinal de uma antena UHF com um receptor RTL-SDR e mede, a cada ~0,6 s:
 | **MER** | demodulação OFDM do segmento central (1-seg): sincronismo pelo prefixo cíclico, FFT, exclusão dos pilotos, MER diferencial convertido para MER coerente |
 | **BER pré-Viterbi** | estimado a partir do MER (QPSK, 16QAM, 64QAM, canal AWGN) |
 | Modo / GI / desvio | detectados automaticamente (modos 1, 2, 3; GI 1/4, 1/8, 1/16, 1/32) |
+| Modulação por camada | lida do TMCC: modulação, taxa de código e nº de segmentos das camadas A, B e C |
 
-O painel também mostra espectro do canal, constelação, histórico e uma **margem de qualidade** (MER − C/N mínimo da modulação escolhida, tabela ARIB STD-B31 / ABNT NBR 15601).
+O painel também mostra espectro do canal, constelação, histórico e uma **margem de qualidade** (MER − C/N mínimo da modulação, tabela ARIB STD-B31 / ABNT NBR 15601).
+
+A **modulação e a taxa de código de cada camada são lidas automaticamente do próprio sinal** (portadoras TMCC da emissora) — não é preciso escolher nada. A camada com mais segmentos (normalmente B, 64QAM) é usada na margem, no BER e no CSV; a leitura é refeita a cada 5 minutos e ao trocar de canal.
 
 ![Painel do medidor](painel.png)
 
@@ -45,15 +48,15 @@ As medições são gravadas no **mesmo padrão dos arquivos do medidor de campo*
 separador `;`, vírgula decimal, UTF-8 — abre direto no Excel em português.
 
 ```
-CH;layer;freq;guard interval;NIVEL;C/N;MER;CBER;VBER;Date;Hour;LAT;LONG;SINAL;dBuV_75ohm;Qualidade;Margem_dB;Modo;Desvio_Hz;Lat_graus;Lon_graus;Velocidade_kmh;Satelites;Posicao;Fonte_sinal;Trajeto
-C30;B;569,14;1/8;-68,79;24,4;25,0;0,00003;;07/12/2026;14:41:48;-23°33.5763;-46°39.5141;MEDIO;40,0;BOM;4,9;3;380;-23,559604;-46,658569;30,0;9;GPS;receptor;Rota centro
+CH;layer;freq;guard interval;NIVEL;C/N;MER;CBER;VBER;Date;Hour;LAT;LONG;SINAL;dBuV_75ohm;Qualidade;Margem_dB;Modulacao;Modo;Desvio_Hz;Lat_graus;Lon_graus;Velocidade_kmh;Satelites;Posicao;Fonte_sinal;Trajeto
+C30;B;569,14;1/8;-68,79;24,4;25,0;0,00003;;07/12/2026;14:41:48;-23°33.5763;-46°39.5141;MEDIO;40,0;BOM;4,9;64QAM 3/4;3;380;-23,559604;-46,658569;30,0;9;GPS;receptor;Rota centro
 ```
 
 - As 14 primeiras colunas são idênticas às do medidor de campo; `SINAL` usa as mesmas faixas
   (BOM ≥ −58,8 dBm · MEDIO ≥ −68,8 · LIMITROFE ≥ −76,8 · SEM SINAL).
-- Colunas extras: nível em dBµV, qualidade (ÓTIMO/BOM/NO LIMITE/FALHA pela margem do MER sobre 64QAM 3/4),
+- Colunas extras: nível em dBµV, qualidade (ÓTIMO/BOM/NO LIMITE/FALHA pela margem do MER sobre a modulação detectada), modulação da camada principal,
   coordenadas em graus decimais (para Excel/GIS), velocidade, satélites e nome do trajeto.
-- `CBER` é o BER pré-Viterbi **estimado** pelo MER (64QAM); `VBER` fica vazio (o medidor não decodifica o Viterbi).
+- `CBER` é o BER pré-Viterbi **estimado** pelo MER para a modulação detectada; `VBER` fica vazio (o medidor não decodifica o Viterbi).
 - Arquivos: `dados/medicoes/AAAA-MM-DD.csv` (um por dia) e `dados/trajetos/<trajeto>.csv`.
   Podem ser copiados direto para `dados/entrada/2026/` do Monitor de Sinal.
 

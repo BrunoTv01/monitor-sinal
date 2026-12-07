@@ -143,7 +143,7 @@ function render(d) {
     <div class="bar">${classes.map(k => R.classes[k].pct > 0 ? `<div style="width:${R.classes[k].pct}%;background:${COR[k]}" title="${NOME[k]}: ${R.classes[k].n}">${R.classes[k].pct >= 7 ? fmt(R.classes[k].pct, 0) + '%' : ''}</div>` : '').join('')}</div>
     <div class="legend">${classes.map(k => `<span><i style="background:${COR[k]}"></i>${NOME[k]}: <b>${fmt(R.classes[k].pct)}%</b> (${R.classes[k].n})</span>`).join('')}</div>
     <div class="s" style="color:var(--muted);font-size:12px;margin-top:4px">Bom ≥ −58,8 dBm · Médio ≥ −68,8 · Limítrofe ≥ −76,8 · abaixo: Sem sinal</div>
-    <h2 style="margin-top:18px">Qualidade do serviço (MER vs 64QAM 3/4)</h2>
+    <h2 style="margin-top:18px">Qualidade do serviço (MER vs ${esc(d.modulacao)}, detectada no sinal)</h2>
     <div class="bar">${qual.map(k => R.qualidade[k].pct > 0 ? `<div style="width:${R.qualidade[k].pct}%;background:${QCOR[k]}">${R.qualidade[k].pct >= 7 ? fmt(R.qualidade[k].pct, 0) + '%' : ''}</div>` : '').join('')}</div>
     <div class="legend">${qual.map(k => `<span><i style="background:${QCOR[k]}"></i>${k === 'OTIMO' ? 'Ótimo' : k === 'NO LIMITE' ? 'No limite' : k[0] + k.slice(1).toLowerCase()}: <b>${fmt(R.qualidade[k].pct)}%</b></span>`).join('')}</div>
   </div>
