@@ -15,6 +15,28 @@ O painel também mostra espectro do canal, constelação, histórico e uma **mar
 
 ![Painel do medidor](painel.png)
 
+## Funciona sem o receptor conectado
+
+O sistema pode ser instalado **antes** de o receptor chegar:
+
+- Sem receptor, o painel abre em **"Aguardando receptor"** e fica verificando o USB a cada 2 s.
+- Ao **conectar** o RTL-SDR, a coleta começa sozinha (sem reiniciar nada).
+- Se o receptor for **desconectado**, o sistema volta a aguardar e mantém na tela a última medição (esmaecida).
+- O botão **Modo demonstração** mostra o painel funcionando com um sinal ISDB-T simulado.
+
+### Acompanhamento pela web
+
+Além das medições, o painel mostra:
+
+| Área | O que mostra |
+|---|---|
+| Indicador no topo | Coletando · Aguardando receptor · Demonstração · Erro |
+| **Sistema** | receptor em uso, coletando desde, nº de medições, última medição, tamanho do arquivo, tempo ligado |
+| **Eventos** | histórico: receptor conectado/desconectado, troca de canal, calibração, erros |
+| **Baixar medições** | baixa o CSV completo gravado no servidor |
+
+Também pelo terminal: `medidor-uhf estado`.
+
 ## Instalação completa em um comando (Linux / Raspberry Pi)
 
 O arquivo `instalar_medidor_uhf.sh` contém o projeto inteiro. Ele instala o Docker (se faltar),
@@ -35,10 +57,12 @@ medidor-uhf status       # estado e log
 medidor-uhf parar | iniciar | desinstalar
 ```
 
-Ou direto do GitHub, sem baixar nada antes:
+Para baixar direto do GitHub (repositório privado: use um token com acesso de leitura):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BrunoTv01/monitor-sinal/main/medidor-uhf/instalar_medidor_uhf.sh | sudo bash -s -- --canal 30
+curl -fsSL -H "Authorization: token SEU_TOKEN" \
+  https://raw.githubusercontent.com/BrunoTv01/monitor-sinal/main/medidor-uhf/instalar_medidor_uhf.sh \
+  | sudo bash -s -- --canal 30
 ```
 
 O painel usa a porta **8081** para não conflitar com o Monitor de Sinal (porta 8080) quando os dois rodam na mesma máquina.
@@ -114,5 +138,7 @@ QPSK 2/3: 6,6 dB · 16QAM 3/4: 14,6 dB · 64QAM 3/4: 20,1 dB · 64QAM 5/6: 21,3 
 Recomenda-se **margem de 3–6 dB** acima do mínimo. Nível típico bom em tomada de TV: 45–80 dBµV.
 
 ## API
-- `GET /api/data` → JSON com todas as medidas, espectro, constelação e histórico.
-- `POST /api/config` → `{"canal": 30}` ou `{"freq_hz": 569142857}`, `{"gain_db": 20}`, `{"cal_db": -40}`, `{"cal_ref_dbm": -50}`.
+- `GET /api/data` → JSON com todas as medidas, espectro, constelação, histórico e estado do sistema.
+- `GET /api/status` → estado da coleta, receptor, estatísticas e eventos.
+- `GET /api/csv` → arquivo CSV com todas as medições gravadas.
+- `POST /api/config` → `{"canal": 30}` ou `{"freq_hz": 569142857}`, `{"gain_db": 20}`, `{"cal_db": -40}`, `{"cal_ref_dbm": -50}`, `{"simulacao": true}`.

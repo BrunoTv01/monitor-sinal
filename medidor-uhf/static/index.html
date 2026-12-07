@@ -41,25 +41,49 @@
   #err { display:none; background:#3d1d1f; border:1px solid var(--bad); color:#ffa198; padding:8px 12px; border-radius:6px; }
   .legend span { margin-left:10px; font-size:11px; font-weight:400; text-transform:none; }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  .pill { display:inline-flex; align-items:center; gap:7px; padding:4px 12px; border-radius:14px; font-weight:600; font-size:13px; background:#30363d; }
+  .pill .dot { width:9px; height:9px; }
+  .pill.ok { background:#3fb95026; color:#3fb950; } .pill.ok .dot { background:#3fb950; box-shadow:0 0 6px #3fb950; }
+  .pill.wait { background:#d2992226; color:#d29922; } .pill.wait .dot { background:#d29922; animation:pulse 1.2s infinite; }
+  .pill.demo { background:#58a6ff26; color:#58a6ff; } .pill.demo .dot { background:#58a6ff; }
+  .pill.bad { background:#f8514926; color:#f85149; } .pill.bad .dot { background:#f85149; }
+  @keyframes pulse { 50% { opacity:.25; } }
+  #banner { display:none; background:var(--panel); border:1px dashed #d29922; border-radius:8px; padding:18px 20px; align-items:center; gap:18px; }
+  #banner .ico { font-size:34px; } #banner h3 { margin:0 0 4px; font-size:17px; } #banner p { margin:0; color:var(--muted); }
+  #banner .spin { width:22px; height:22px; border:3px solid #d2992255; border-top-color:#d29922; border-radius:50%; animation:spin 1s linear infinite; flex:none; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .stale .card, .stale canvas { opacity:.45; }
+  #events { list-style:none; margin:0; padding:0; max-height:230px; overflow:auto; font-size:13px; }
+  #events li { padding:5px 0; border-bottom:1px solid var(--line); display:flex; gap:8px; }
+  #events .t { color:var(--muted); font-variant-numeric:tabular-nums; flex:none; }
+  #events .ok { color:#3fb950; } #events .erro { color:#f85149; } #events .aviso { color:#d29922; }
+  a.btn { text-decoration:none; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
 </style>
 </head>
 <body>
 <header>
   <h1>📡 Medidor UHF · TV Digital ISDB-Tb</h1>
-  <div class="status"><span class="dot" id="dot"></span><span id="stat">conectando…</span></div>
+  <span class="pill" id="pill"><span class="dot"></span><span id="stat">conectando…</span></span>
   <div class="controls">
     <label>Canal</label><select id="chSel"></select>
     <label>ou MHz</label><input id="fIn" type="number" step="0.000001" placeholder="manual">
     <label>Ganho dB</label><input id="gIn" style="width:60px">
     <button id="apply">Aplicar</button>
-    <button id="pause" class="sec">Pausar</button>
-    <button id="csv" class="sec">Exportar CSV</button>
+    <button id="demo" class="sec">Modo demonstração</button>
+    <button id="pause" class="sec">Pausar tela</button>
+    <a class="btn" href="/api/csv" id="csvLink">Baixar medições</a>
   </div>
 </header>
 
 <main>
   <div id="err"></div>
 
+  <div id="banner"><div class="spin" id="bSpin"></div><span class="ico" id="bIco">🔌</span>
+    <div style="flex:1"><h3 id="bTitle">Aguardando receptor RTL-SDR</h3>
+      <p id="bText">O sistema está pronto. Conecte o receptor na porta USB — a coleta começa sozinha.</p></div>
+    <button id="bDemo" class="sec">Ver demonstração</button></div>
+
+  <div id="meas">
   <div class="cards">
     <div class="card hl" id="cLvl"><div class="k">Nível (75 Ω)</div>
       <div class="v"><span id="dbuv">--</span><span class="u">dBµV</span></div>
@@ -81,7 +105,7 @@
       <div class="s">estimado pelo MER</div></div>
   </div>
 
-  <div class="grid">
+  <div class="grid" style="margin-top:16px">
     <div style="display:grid; gap:16px; align-content:start">
       <div class="panel">
         <h2>Espectro do canal <span class="legend"><span style="color:#3fb950">■ sinal</span><span style="color:#d29922">┅ ruído (guarda)</span><span style="color:#58a6ff">│ borda do canal</span></span></h2>
@@ -96,6 +120,22 @@
       <div class="panel">
         <h2>Constelação (segmento central) <span class="muted" style="text-transform:none">diferencial</span></h2>
         <canvas id="const" height="260"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Sistema</h2>
+        <table>
+          <tr><td>Estado</td><td id="sEst">--</td></tr>
+          <tr><td>Receptor</td><td id="sRec">--</td></tr>
+          <tr><td>Coletando desde</td><td id="sDesde">--</td></tr>
+          <tr><td>Medições (sessão / total)</td><td id="sMed">--</td></tr>
+          <tr><td>Última medição</td><td id="sUlt">--</td></tr>
+          <tr><td>Arquivo de medições</td><td id="sCsv">--</td></tr>
+          <tr><td>Sistema ligado há</td><td id="sUp">--</td></tr>
+        </table>
+      </div>
+      <div class="panel">
+        <h2>Eventos</h2>
+        <ul id="events"></ul>
       </div>
       <div class="panel">
         <h2>Qualidade do serviço</h2>
@@ -123,12 +163,12 @@
       </div>
     </div>
   </div>
+  </div>
 </main>
 
 <script>
 const $ = id => document.getElementById(id);
 let paused = false, lastTs = 0, first = true, cnReq = {};
-const rows = [];
 const fmt = (v, d = 1) => (v === null || v === undefined || isNaN(v)) ? '--' : Number(v).toFixed(d);
 const fmtBer = b => b === null || b === undefined ? '--' : b < 1e-12 ? '< 1e-12' : b.toExponential(1);
 const color = c => ({ ok: '#3fb950', warn: '#d29922', bad: '#f85149' })[c] || '#8b949e';
@@ -247,14 +287,57 @@ function update(d) {
   $('srcg').textContent = `${d.source} / ${d.gain_db === null ? 'auto' : fmt(d.gain_db) + ' dB'}`;
   $('cal').textContent = fmt(d.cal_db, 2) + ' dB';
 
+  drawSpectrum(d); drawConst(d); drawHistory(d);
+}
+
+const STATUS = {
+  coletando: ['ok', 'Coletando'], simulacao: ['demo', 'Demonstração'], aguardando_receptor: ['wait', 'Aguardando receptor'],
+  iniciando: ['wait', 'Iniciando'], conectando: ['wait', 'Conectando ao receptor'],
+  erro_receptor: ['bad', 'Erro no receptor'], erro_driver: ['bad', 'Driver ausente'],
+};
+const dur = s => { if (s == null) return '--'; s = Math.round(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}min` : m ? `${m}min ${s % 60}s` : `${s}s`; };
+const hora = t => t ? new Date(t * 1000).toLocaleTimeString('pt-BR') : '--';
+const dataHora = t => t ? new Date(t * 1000).toLocaleString('pt-BR') : '--';
+const tam = b => b == null ? 'nenhum ainda' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' kB' : (b / 1048576).toFixed(1) + ' MB';
+let sysState = null, emptyDrawn = false;
+
+function updateSystem(d) {
+  const s = d.sistema || {}, now = d.timestamp; sysState = s;
+  const [cls, txt] = STATUS[s.status] || ['bad', s.status || '?'];
+  $('pill').className = 'pill ' + cls;
+  $('stat').textContent = txt + (s.receptor && s.status === 'coletando' ? ' · ' + s.receptor : '');
+  const live = s.status === 'coletando' || s.status === 'simulacao';
+  $('meas').classList.toggle('stale', !live);
+  // aviso grande quando não está coletando
+  const bn = $('banner');
+  if (live) bn.style.display = 'none';
+  else {
+    bn.style.display = 'flex';
+    const erro = cls === 'bad';
+    bn.style.borderColor = erro ? '#f85149' : '#d29922';
+    $('bSpin').style.display = erro ? 'none' : 'block';
+    $('bIco').textContent = erro ? '⚠️' : '🔌';
+    $('bTitle').textContent = erro ? txt : 'Aguardando receptor RTL-SDR';
+    $('bText').textContent = s.status === 'erro_driver' ? 'O driver do receptor não foi encontrado no sistema. Reinstale o medidor.'
+      : erro ? `O receptor foi detectado mas não abriu (${s.status_msg}). Desconecte e conecte de novo, ou verifique se outro programa está usando.`
+      : 'O sistema está pronto. Conecte o receptor na porta USB — a coleta começa sozinha.'
+        + (d.metrics ? ' Os valores abaixo são da última medição.' : '');
+  }
+  $('demo').textContent = s.sim ? 'Sair da demonstração' : 'Modo demonstração';
+  $('bDemo').style.display = s.sim ? 'none' : '';
+  // painel Sistema
+  const est = $('sEst'); est.textContent = txt; est.style.color = color(cls === 'demo' ? '' : cls === 'wait' ? 'warn' : cls);
+  $('sRec').textContent = s.receptor || (s.receptores_usb && s.receptores_usb.length ? s.receptores_usb.join(', ') : 'nenhum conectado');
+  $('sDesde').textContent = s.coletando_desde ? `${dataHora(s.coletando_desde)} (${dur(now - s.coletando_desde)})` : '--';
+  $('sMed').textContent = `${s.medicoes_sessao ?? 0} / ${s.medicoes_total ?? 0}`;
+  $('sUlt').textContent = s.ultima_medicao ? `${hora(s.ultima_medicao)} (há ${dur(now - s.ultima_medicao)})` : '--';
+  $('sCsv').textContent = tam(s.csv_bytes);
+  $('sUp').textContent = dur(s.uptime_s);
+  $('events').innerHTML = (s.eventos || []).map(e =>
+    `<li><span class="t">${hora(e.t)}</span><span class="${e.nivel}">${e.msg.replace(/</g, '&lt;')}</span></li>`).join('');
   if (first) { first = false; $('gIn').value = d.gain_db ?? 'auto';
     if (d.channel) $('chSel').value = d.channel; else { $('chSel').value = ''; $('fIn').value = (d.freq_hz / 1e6).toFixed(6); } }
-
-  drawSpectrum(d); drawConst(d); drawHistory(d);
-  const b = m.ber || {};
-  rows.push([new Date(d.timestamp * 1000).toISOString(), d.channel ?? '', d.freq_hz, m.power_dbm, m.level_dbuv_75,
-             m.cn_db, locked ? mer.mer_db : '', b.QPSK ?? '', b['16QAM'] ?? '', b['64QAM'] ?? '']);
-  if (rows.length > 50000) rows.shift();
 }
 
 async function poll() {
@@ -266,15 +349,14 @@ async function poll() {
         for (const k of Object.keys(cnReq)) $('modSel').add(new Option(`${k} (${cnReq[k]} dB)`, k));
         $('modSel').value = '64QAM 3/4';
       }
-      $('err').style.display = d.error ? 'block' : 'none'; if (d.error) $('err').textContent = 'Erro no receptor: ' + d.error;
-      if (d.metrics && d.timestamp !== lastTs) {
-        lastTs = d.timestamp; update(d);
-        $('dot').className = d.error ? 'dot err' : 'dot on';
-        $('stat').textContent = `medindo · ${d.source}`;
-      } else if (!d.metrics) $('stat').textContent = 'primeira medição…';
-    } catch (e) { $('dot').className = 'dot err'; $('stat').textContent = 'sem conexão com o servidor'; }
+      if (d.sistema) updateSystem(d);
+      if (!d.metrics && !emptyDrawn) { emptyDrawn = true;
+        for (const id of ['spec', 'const', 'hist']) { const [x, w, h] = canvas(id); x.fillStyle = '#8b949e'; x.font = '13px system-ui';
+          x.textAlign = 'center'; x.fillText('Sem medições ainda — conecte o receptor ou use o modo demonstração', w / 2, h / 2); } }
+      if (d.metrics && d.meas_timestamp !== lastTs) { lastTs = d.meas_timestamp; update(d); }
+    } catch (e) { $('pill').className = 'pill bad'; $('stat').textContent = 'sem conexão com o servidor'; }
   }
-  setTimeout(poll, 250);
+  setTimeout(poll, 400);
 }
 
 async function post(body) {
@@ -290,13 +372,10 @@ $('chSel').onchange = () => { if ($('chSel').value) $('fIn').value = ''; };
 $('calBtn').onclick = () => { const v = parseFloat($('refIn').value); if (isNaN(v)) return alert('Informe o nível injetado em dBm');
   post({ cal_ref_dbm: v }); };
 $('modSel').onchange = () => { lastTs = 0; };
-$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Continuar' : 'Pausar'; $('stat').textContent = paused ? 'pausado' : 'medindo'; };
-$('csv').onclick = () => {
-  const head = 'data_hora,canal,freq_hz,nivel_dbm,nivel_dbuv_75ohm,cn_db,mer_db,ber_qpsk,ber_16qam,ber_64qam\n';
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([head + rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' }));
-  a.download = 'medicoes_isdbt.csv'; a.click();
-};
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Continuar tela' : 'Pausar tela'; };
+const toggleDemo = () => post({ simulacao: !(sysState && sysState.sim) });
+$('demo').onclick = toggleDemo; $('bDemo').onclick = toggleDemo;
+$('csvLink').onclick = e => { if (sysState && sysState.csv_bytes == null) { e.preventDefault(); alert('Ainda não há medições gravadas.'); } };
 poll();
 </script>
 </body>

@@ -60,6 +60,6 @@ EXPOSE 8080
 VOLUME ["/dados"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-  CMD python -c "import urllib.request,json,sys; d=json.load(urllib.request.urlopen('http://localhost:8080/api/data',timeout=4)); sys.exit(0 if d.get('metrics') else 1)"
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/status',timeout=4)"
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
