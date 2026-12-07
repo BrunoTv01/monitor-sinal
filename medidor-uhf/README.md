@@ -20,6 +20,7 @@ O medidor coleta **até 8 emissoras** com um único receptor: sintoniza cada can
 (nível, C/N, MER, BER, modulação) e passa para o próximo — cerca de 0,7 s por emissora
 (uma volta completa com 8 emissoras leva ~6 s). Cada linha do CSV traz o canal (`CH`) e o nome da emissora.
 
+- **Espectro de cada canal**: o painel mostra o espectro de todas as emissoras lado a lado, na mesma escala vertical, com sinal, ruído medido na guarda e bordas do canal (atualiza a cada medição).
 - **Pelo painel**: *Emissoras → ⚙ configurar emissoras* — escolha o canal e digite o nome (ex.: Globo, SBT).
   Clique numa emissora da tabela para ver espectro, constelação e histórico dela.
 - **Na instalação**: `--canais 24,38,39,42`
@@ -194,6 +195,7 @@ Recomenda-se **margem de 3–6 dB** acima do mínimo. Nível típico bom em toma
 
 ## API
 - `GET /api/data` → JSON com todas as medidas, espectro, constelação, histórico e estado do sistema.
+- `GET /api/espectros` → espectro reduzido de todas as emissoras.
 - `GET /api/status` → estado da coleta, receptor, estatísticas e eventos.
 - `GET /api/csv` → CSV do dia mais recente.
 - `GET /api/trajetos` · `GET /api/trajeto?id=…` · `GET /api/kml?id=…` · `GET /api/arquivo?tipo=dia|trajeto&nome=…`

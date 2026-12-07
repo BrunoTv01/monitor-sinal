@@ -499,6 +499,27 @@ class Monitor:
                 "error": None,
             }
 
+    def espectros(self, pontos=240):
+        """Espectro reduzido de todas as emissoras (para a grade do painel)."""
+        out = []
+        with self.lock:
+            for e in self.emissoras:
+                st = self._ch(e["canal"])
+                sp, m = st["spectrum"], st["metrics"]
+                item = {"canal": e["canal"], "nome": e.get("nome", ""), "freq_hz": isdbt.channel_to_freq(e["canal"]),
+                        "t": st["t"], "f": [], "p": []}
+                if sp and sp["f"]:
+                    f, p = np.asarray(sp["f"]), 10 ** (np.asarray(sp["p"]) / 10)
+                    k = max(1, len(f) // pontos)
+                    n = len(f) // k * k
+                    item["f"] = [round(float(v)) for v in f[:n].reshape(-1, k).mean(1)]
+                    item["p"] = [round(float(v), 1) for v in 10 * np.log10(p[:n].reshape(-1, k).mean(1))]
+                if m:
+                    item.update(dbm=m["power_dbm"], cn=m["cn_db"],
+                                mer=m["mer"].get("mer_db") if m["mer"].get("locked") else None)
+                out.append(item)
+        return {"foco": self.foco, "medindo": self.medindo if self.src else None, "espectros": out}
+
     def system_info(self):
         size = None
         if self.reg:
@@ -574,6 +595,8 @@ def make_handler(mon):
                     self._send(200, f.read(), "text/html; charset=utf-8")
             elif path == "/api/data":
                 self._send(200, json.dumps(mon.snapshot()), "application/json")
+            elif path == "/api/espectros":
+                self._send(200, json.dumps(mon.espectros()), "application/json")
             elif path == "/api/status":
                 self._send(200, json.dumps(mon.system_info()), "application/json")
             elif path == "/api/trajetos" and reg:

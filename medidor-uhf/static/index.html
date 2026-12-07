@@ -67,6 +67,12 @@
   .lendo { display:inline-block; width:8px; height:8px; border-radius:50%; background:#58a6ff; margin-left:6px; animation:pulse 1s infinite; }
   .emRow { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
   .emRow select { width:230px; } .emRow input { flex:1; }
+  #specGrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:12px; }
+  .spc { border:1px solid var(--line); border-radius:8px; padding:8px 10px; cursor:pointer; background:var(--bg); }
+  .spc:hover { border-color:#58a6ff88; } .spc.foco { border-color:#58a6ff; box-shadow:0 0 0 1px #58a6ff; }
+  .spc .hd { font-size:13px; margin-bottom:4px; line-height:1.35; }
+  .spc .hd b { display:flex; align-items:center; gap:6px; white-space:nowrap; } .spc .hd b .nm { overflow:hidden; text-overflow:ellipsis; } .spc .hd b .lendo { margin-left:0; flex:none; } .spc .hd .mt { display:block; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  .spc canvas { height:150px; }
   a.btn { text-decoration:none; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
 </style>
 </head>
@@ -100,6 +106,11 @@
       <div class="row"><button id="emAdd" class="sec">+ Adicionar emissora</button><span style="flex:1"></span>
         <button id="emCancel" class="sec">Cancelar</button><button id="emSalvar">Salvar emissoras</button></div>
     </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:16px">
+    <h2>Espectro de cada canal <span class="legend"><span style="color:#3fb950">■ sinal</span><span style="color:#d29922">┅ ruído (guarda)</span><span style="color:#58a6ff">│ borda do canal</span><span class="muted">· clique para detalhar</span></span></h2>
+    <div id="specGrid"></div>
   </div>
 
   <div id="meas">
@@ -261,39 +272,75 @@ $('emSalvar').onclick = async () => {
 };
 
 function canvas(id) {
-  const c = $(id), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = +c.getAttribute('height');
+  const c = typeof id === 'string' ? $(id) : id, dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = +c.getAttribute('height');
   if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
   x.fillStyle = '#0d1117'; x.fillRect(0, 0, w, h); x.font = '11px system-ui';
   return [x, w, h];
 }
 
-function drawSpectrum(d) {
-  const [ctx, w, h] = canvas('spec');
-  const F = d.spectrum.f, P = d.spectrum.p, m = d.metrics;
-  const top = Math.ceil((Math.max(...P) + 5) / 10) * 10, bot = Math.floor((Math.min(...P) - 5) / 10) * 10;
-  const L = 52, B = 22, W = w - L - 8, H = h - B - 6, fmax = 3.3e6;
-  const X = f => L + W * (f + fmax) / (2 * fmax), Y = v => 6 + H * (top - v) / (top - bot);
+function plotSpec(alvo, F, P, fc, compacto, escala) {
+  const [ctx, w, h] = canvas(alvo);
+  if (!F || F.length < 2) { ctx.fillStyle = '#8b949e'; ctx.font = '12px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('aguardando medição…', w / 2, h / 2); ctx.textAlign = 'left'; return; }
+  const top = escala ? escala[0] : Math.ceil((Math.max(...P) + 5) / 10) * 10, bot = escala ? escala[1] : Math.floor((Math.min(...P) - 5) / 10) * 10;
+  const L = compacto ? 34 : 52, B = compacto ? 16 : 22, T = compacto ? 4 : 6, W = w - L - 6, H = h - B - T, fmax = 3.3e6;
+  const X = f => L + W * (f + fmax) / (2 * fmax), Y = v => T + H * (top - v) / (top - bot);
+  ctx.font = compacto ? '10px system-ui' : '11px system-ui';
   ctx.strokeStyle = '#30363d'; ctx.fillStyle = '#8b949e'; ctx.lineWidth = 1;
-  for (let v = bot; v <= top; v += 10) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(L + W, Y(v)); ctx.stroke(); ctx.fillText(v, 4, Y(v) + 4); }
-  ctx.fillText('dBm/Hz', L + 4, 16);
-  for (let f = -3e6; f <= 3e6; f += 1e6) {
-    ctx.beginPath(); ctx.moveTo(X(f), 6); ctx.lineTo(X(f), 6 + H); ctx.stroke();
-    ctx.fillText(((d.freq_hz + f) / 1e6).toFixed(2), X(f) - 20, h - 6);
+  for (let v = bot; v <= top; v += compacto ? 20 : 10) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(L + W, Y(v)); ctx.stroke(); ctx.fillText(v, 2, Y(v) + 4); }
+  if (!compacto) ctx.fillText('dBm/Hz', L + 4, 16);
+  for (let f = -3e6; f <= 3e6; f += compacto ? 3e6 : 1e6) {
+    ctx.beginPath(); ctx.moveTo(X(f), T); ctx.lineTo(X(f), T + H); ctx.stroke();
+    const txt = ((fc + f) / 1e6).toFixed(compacto ? 1 : 2);
+    ctx.fillText(txt, Math.min(Math.max(X(f) - (compacto ? 14 : 20), L), w - (compacto ? 32 : 44)), h - (compacto ? 3 : 6));
   }
   ctx.strokeStyle = '#58a6ff';
-  for (const e of [-2.786e6, 2.786e6]) { ctx.beginPath(); ctx.moveTo(X(e), 6); ctx.lineTo(X(e), 6 + H); ctx.stroke(); }
-  const grad = ctx.createLinearGradient(0, 6, 0, 6 + H);
+  for (const e of [-2.786e6, 2.786e6]) { ctx.beginPath(); ctx.moveTo(X(e), T); ctx.lineTo(X(e), T + H); ctx.stroke(); }
+  const grad = ctx.createLinearGradient(0, T, 0, T + H);
   grad.addColorStop(0, 'rgba(63,185,80,.45)'); grad.addColorStop(1, 'rgba(63,185,80,0)');
-  ctx.beginPath(); ctx.moveTo(X(F[0]), 6 + H);
+  ctx.beginPath(); ctx.moveTo(X(F[0]), T + H);
   F.forEach((f, i) => ctx.lineTo(X(f), Y(Math.max(P[i], bot))));
-  ctx.lineTo(X(F[F.length - 1]), 6 + H); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+  ctx.lineTo(X(F[F.length - 1]), T + H); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
   ctx.beginPath(); F.forEach((f, i) => i ? ctx.lineTo(X(f), Y(Math.max(P[i], bot))) : ctx.moveTo(X(f), Y(P[i])));
-  ctx.strokeStyle = '#3fb950'; ctx.lineWidth = 1.3; ctx.stroke();
+  ctx.strokeStyle = '#3fb950'; ctx.lineWidth = compacto ? 1.1 : 1.3; ctx.stroke(); ctx.lineWidth = 1;
   // nível de ruído medido na guarda
   const g = P.filter((_, i) => Math.abs(F[i]) >= 2.9e6 && Math.abs(F[i]) <= 3.1e6).sort((a, b) => a - b);
   if (g.length) { const nv = g[Math.floor(g.length / 2)]; ctx.setLineDash([4, 4]); ctx.strokeStyle = '#d29922';
     ctx.beginPath(); ctx.moveTo(L, Y(nv)); ctx.lineTo(L + W, Y(nv)); ctx.stroke(); ctx.setLineDash([]); }
+}
+
+function drawSpectrum(d) { plotSpec('spec', d.spectrum.f, d.spectrum.p, d.freq_hz, false); }
+
+let specT = {};
+async function pollEspectros() {
+  if (!paused) {
+    try {
+      const d = await (await fetch('/api/espectros', { cache: 'no-store' })).json();
+      const grid = $('specGrid'), lista = d.espectros || [];
+      if (grid.children.length !== lista.length || [...grid.children].some((c, i) => +c.dataset.c !== lista[i].canal)) {
+        grid.innerHTML = lista.map(e => `<div class="spc" data-c="${e.canal}"><div class="hd"><b></b><span class="mt"></span></div><canvas height="150"></canvas></div>`).join('');
+        grid.querySelectorAll('.spc').forEach(el => el.onclick = () => { post({ foco: +el.dataset.c }); lastTs = 0; });
+        specT = {};
+      }
+      const todos = lista.flatMap(e => e.p);
+      const escala = todos.length ? [Math.ceil((Math.max(...todos) + 5) / 10) * 10, Math.floor((Math.min(...todos) - 5) / 10) * 10] : null;
+      const chave = escala ? escala.join() : '';
+      if (chave !== specT._escala) { specT = { _escala: chave }; }      // escala mudou: redesenha todos
+      lista.forEach((e, i) => {
+        const el = grid.children[i];
+        el.classList.toggle('foco', e.canal === d.foco);
+        el.querySelector('b').innerHTML = '<span class="nm">' + (e.nome ? e.nome.replace(/</g, '&lt;') + ' · ' : '') + 'canal ' + e.canal + '</span>'
+          + (e.canal === d.medindo ? '<span class="lendo" title="medindo agora"></span>' : '');
+        el.querySelector('.hd .mt').textContent = e.dbm != null
+          ? `${fmt(e.dbm)} dBm · C/N ${fmt(e.cn)} · MER ${fmt(e.mer)}` : (e.freq_hz / 1e6).toFixed(3) + ' MHz';
+        const cv = el.querySelector('canvas');
+        if (specT[e.canal] !== e.t || cv.width !== Math.round(cv.clientWidth * (devicePixelRatio || 1))) {
+          specT[e.canal] = e.t; plotSpec(cv, e.f, e.p, e.freq_hz, true, escala); }
+      });
+    } catch (err) { }
+  }
+  setTimeout(pollEspectros, 1500);
 }
 
 function drawConst(d) {
@@ -467,6 +514,7 @@ $('fxSet').onclick = () => { const a = parseFloat($('fxLat').value.replace(',', 
   if (isNaN(a) || isNaN(o)) return alert('Informe latitude e longitude em graus decimais (ex.: -23.5505 e -46.6333)'); post({ gps_manual: [a, o] }); };
 $('fxAuto').onclick = () => post({ gps_manual: 'auto' });
 poll();
+pollEspectros();
 </script>
 </body>
 </html>
