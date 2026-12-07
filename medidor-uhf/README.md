@@ -35,12 +35,10 @@ medidor-uhf status       # estado e log
 medidor-uhf parar | iniciar | desinstalar
 ```
 
-Para baixar direto do GitHub (repositório privado: use um token com acesso de leitura):
+Ou direto do GitHub, sem baixar nada antes:
 
 ```bash
-curl -fsSL -H "Authorization: token SEU_TOKEN" \
-  https://raw.githubusercontent.com/BrunoTv01/monitor-sinal/main/medidor-uhf/instalar_medidor_uhf.sh \
-  | sudo bash -s -- --canal 30
+curl -fsSL https://raw.githubusercontent.com/BrunoTv01/monitor-sinal/main/medidor-uhf/instalar_medidor_uhf.sh | sudo bash -s -- --canal 30
 ```
 
 O painel usa a porta **8081** para não conflitar com o Monitor de Sinal (porta 8080) quando os dois rodam na mesma máquina.

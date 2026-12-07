@@ -8,6 +8,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git cmake build-essential pkg-config libusb-1.0-0-dev ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
+# Certificados extras do servidor (redes com proxy/firewall que inspeciona HTTPS)
+COPY certs/ /usr/local/share/ca-certificates/extra/
+RUN update-ca-certificates
+
 RUN git clone --depth 1 https://github.com/rtlsdrblog/rtl-sdr-blog /src \
  && cmake -S /src -B /src/build \
         -DCMAKE_INSTALL_PREFIX=/opt/rtl \
@@ -22,15 +26,19 @@ RUN git clone --depth 1 https://github.com/rtlsdrblog/rtl-sdr-blog /src \
 FROM python:3.12-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libusb-1.0-0 \
+ && apt-get install -y --no-install-recommends libusb-1.0-0 ca-certificates \
  && rm -rf /var/lib/apt/lists/*
+
+COPY certs/ /usr/local/share/ca-certificates/extra/
+RUN update-ca-certificates
 
 COPY --from=driver /opt/rtl/ /usr/local/
 RUN ldconfig
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt "setuptools<80"
+RUN PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
+    pip install --no-cache-dir -r requirements.txt "setuptools<80"
 
 COPY uhf_monitor.py isdbt.py docker-entrypoint.sh ./
 COPY static ./static

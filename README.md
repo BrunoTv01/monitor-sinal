@@ -155,7 +155,7 @@ RTL-SDR: nível em dBm e dBµV, C/N, MER e BER estimado, com painel web na porta
 (não conflita com este monitor, que usa a 8080). Instalação em um comando:
 
 ```bash
-sudo bash medidor-uhf/instalar_medidor_uhf.sh --canal 30
+curl -fsSL https://raw.githubusercontent.com/BrunoTv01/monitor-sinal/main/medidor-uhf/instalar_medidor_uhf.sh | sudo bash -s -- --canal 30
 ```
 
 Detalhes em [`medidor-uhf/README.md`](medidor-uhf/README.md).

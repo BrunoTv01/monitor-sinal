@@ -1,0 +1,4 @@
+Certificados extras (.crt) copiados para dentro da imagem Docker.
+O instalador copia aqui os certificados do servidor, para funcionar em redes
+com proxy/firewall que inspeciona HTTPS. Para fazer à mão:
+  cp /etc/ssl/certs/ca-certificates.crt certs/servidor-ca.crt
