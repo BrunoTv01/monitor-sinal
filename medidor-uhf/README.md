@@ -80,7 +80,7 @@ C30;B;569,14;1/8;-68,79;24,4;25,0;0,00003;;07/12/2026;14:41:48;-23°33.5763;-46�
 - **GPS USB** (ex.: módulo u-blox USB, tipo "VK-172"): conecte a qualquer momento; o sistema acha sozinho
   (`/dev/ttyACM*` ou `/dev/ttyUSB*`) e grava latitude/longitude em cada medição.
   Se usar GPS com chip CH340 no Ubuntu e ele não for encontrado, remova o `brltty`: `sudo apt remove brltty`.
-- **Sem GPS**: no painel, em *GPS e trajeto → Definir ponto fixo*, digite a latitude/longitude do local.
+- O GPS é **sempre automático** (não há posição manual): sem GPS conectado, as medições são gravadas sem coordenadas.
 - **Trajeto**: no painel, dê um nome e clique **Iniciar trajeto**; ao terminar, **Encerrar**.
 
 ## Relatório de trajeto
@@ -199,5 +199,5 @@ Recomenda-se **margem de 3–6 dB** acima do mínimo. Nível típico bom em toma
 - `GET /api/status` → estado da coleta, receptor, estatísticas e eventos.
 - `GET /api/csv` → CSV do dia mais recente.
 - `GET /api/trajetos` · `GET /api/trajeto?id=…` · `GET /api/kml?id=…` · `GET /api/arquivo?tipo=dia|trajeto&nome=…`
-- `POST /api/config` com `{"trajeto": "iniciar", "nome": "…"}`, `{"trajeto": "encerrar"}`, `{"gps_manual": [-23.55, -46.63]}` ou `{"gps_manual": "auto"}`.
+- `POST /api/config` com `{"trajeto": "iniciar", "nome": "…"}`, `{"trajeto": "encerrar"}`.
 - `POST /api/config` → `{"emissoras": [{"canal": 24, "nome": "Globo"}, …]}`, `{"foco": 24}`, `{"gain_db": 20}`, `{"cal_db": -40}`, `{"cal_ref_dbm": -50}`, `{"simulacao": true}`.

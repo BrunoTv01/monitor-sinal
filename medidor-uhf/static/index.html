@@ -169,11 +169,7 @@
             <button id="trFim" style="background:#da3633;border-color:#f85149">■ Encerrar</button></div>
           <div class="muted" id="trInfo" style="margin-top:4px"></div>
         </div>
-        <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Sem GPS? Definir ponto fixo</summary>
-          <div class="row"><input id="fxLat" placeholder="latitude ex. -23.5505" style="width:150px">
-            <input id="fxLon" placeholder="longitude ex. -46.6333" style="width:150px">
-            <button id="fxSet" class="sec">Usar ponto fixo</button><button id="fxAuto" class="sec">GPS automático</button></div>
-        </details>
+        <div class="muted" style="margin-top:8px;font-size:12px">GPS automático: conecte um GPS USB a qualquer momento e ele é detectado sozinho.</div>
       </div>
       <div class="panel">
         <h2>Sistema</h2>
@@ -487,7 +483,7 @@ function updateSystem(d) {
   $('sUp').textContent = dur(s.uptime_s);
   const g = s.gps || {}, gp = g.posicao;
   const GST = { ok: ['ok', `OK · ${g.satelites ?? '?'} satélites`], sem_sinal: ['warn', 'conectado, buscando satélites'],
-    sem_gps: ['bad', 'não conectado'], manual: ['', 'ponto fixo manual'], simulado: ['', 'rota simulada (demonstração)'] };
+    sem_gps: ['bad', 'não conectado — aguardando GPS USB'], simulado: ['', 'rota simulada (demonstração)'] };
   const [gc, gt] = GST[g.status] || ['bad', 'desativado'];
   $('gEst').textContent = gt; $('gEst').style.color = gc ? color(gc) : '#58a6ff';
   $('gPos').textContent = gp ? `${gp.lat.toFixed(5)}, ${gp.lon.toFixed(5)}` : '--';
@@ -526,9 +522,6 @@ const toggleDemo = () => post({ simulacao: !(sysState && sysState.sim) });
 $('demo').onclick = toggleDemo; $('bDemo').onclick = toggleDemo;
 $('trIni').onclick = () => { post({ trajeto: 'iniciar', nome: $('trNome').value }); $('trNome').value = ''; };
 $('trFim').onclick = () => { if (confirm('Encerrar o trajeto?')) post({ trajeto: 'encerrar' }); };
-$('fxSet').onclick = () => { const a = parseFloat($('fxLat').value.replace(',', '.')), o = parseFloat($('fxLon').value.replace(',', '.'));
-  if (isNaN(a) || isNaN(o)) return alert('Informe latitude e longitude em graus decimais (ex.: -23.5505 e -46.6333)'); post({ gps_manual: [a, o] }); };
-$('fxAuto').onclick = () => post({ gps_manual: 'auto' });
 poll();
 pollEspectros();
 </script>

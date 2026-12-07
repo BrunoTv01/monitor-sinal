@@ -185,7 +185,7 @@ function renderCanal(i) {
     <h2>Mapa — ${esc(titulo)}</h2>
     ${comGps ? `<div id="map"></div><canvas id="mapFallback"></canvas>
       <div class="legend" style="margin-top:8px">${classes.map(k => `<span><i style="background:${COR[k]}"></i>${NOME[k]}</span>`).join('')}</div>`
-      : '<div class="empty">Este trajeto não tem coordenadas (GPS não conectado). Conecte um GPS USB ou defina um ponto fixo no painel.</div>'}
+      : '<div class="empty">Este trajeto não tem coordenadas (GPS não conectado). Conecte um GPS USB para gravar as coordenadas.</div>'}
   </div>
   <div class="card">
     <h2>Nível e MER ao longo do ${comGps ? 'trajeto (km)' : 'tempo (medições)'}</h2>

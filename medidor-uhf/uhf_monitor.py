@@ -306,11 +306,6 @@ class Monitor:
                                f"{t['distancia_m']/1000:.2f} km", "ok")
             except ValueError as e:
                 self.event(str(e), "aviso")
-        if "gps_manual" in p and self.gps:
-            if p["gps_manual"] is None:
-                self.gps.usar_automatico()
-            else:
-                self.gps.definir_manual(*p["gps_manual"])
         if "cal_ref_dbm" in p:
             m = self._ch(self.foco)["metrics"]
             if m:
@@ -651,15 +646,7 @@ def make_handler(mon):
                     kw["sim"] = bool(cfg["simulacao"])
                 if cfg.get("trajeto") in ("iniciar", "encerrar"):
                     kw["trajeto"] = (cfg["trajeto"], str(cfg.get("nome", ""))[:80])
-                if "gps_manual" in cfg:
-                    g = cfg["gps_manual"]
-                    if g in (None, "", "auto"):
-                        kw["gps_manual"] = None
-                    else:
-                        lat, lon = float(g[0]), float(g[1])
-                        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-                            raise ValueError("coordenadas inválidas")
-                        kw["gps_manual"] = (lat, lon)
+                # GPS é sempre automático: posição manual não é aceita
                 mon.configure(**kw)
                 self._send(200, json.dumps({"ok": True}), "application/json")
             except Exception as e:
