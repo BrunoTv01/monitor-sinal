@@ -75,8 +75,6 @@
   <h1>📡 Medidor UHF · TV Digital ISDB-Tb</h1>
   <span class="pill" id="pill"><span class="dot"></span><span id="stat">conectando…</span></span>
   <div class="controls">
-    <label>Ganho dB</label><input id="gIn" style="width:60px">
-    <button id="apply">Aplicar</button>
     <button id="demo" class="sec">Modo demonstração</button>
     <button id="pause" class="sec">Pausar tela</button>
     <a class="btn" href="/relatorio">📍 Relatórios e arquivos</a>
@@ -374,7 +372,7 @@ function update(d) {
   $('symc').textContent = locked ? `${mer.symbols} / ${mer.carriers}` : '--';
   $('shoulder').textContent = fmt(m.shoulder_db) + ' dB';
   const cl = $('clip'); cl.textContent = fmt(m.clipping_pct, 2) + ' %'; cl.style.color = m.clipping_pct > 0.2 ? '#f85149' : '';
-  $('srcg').textContent = `${d.source} / ${d.gain_db === null ? 'auto' : fmt(d.gain_db) + ' dB'}`;
+  $('srcg').textContent = `${d.source} / ${fmt(d.gain_db)} dB (fixo)`;
   $('cal').textContent = fmt(d.cal_db, 2) + ' dB';
 
   drawSpectrum(d); drawConst(d); drawHistory(d);
@@ -437,7 +435,6 @@ function updateSystem(d) {
     $('trInfo').textContent = `${dur(tr.duracao_s)} · ${tr.pontos} pontos · ${(tr.distancia_m / 1000).toFixed(2)} km` + (tr.pontos && !tr.pontos_gps ? ' · sem GPS' : ''); }
   $('events').innerHTML = (s.eventos || []).map(e =>
     `<li><span class="t">${hora(e.t)}</span><span class="${e.nivel}">${e.msg.replace(/</g, '&lt;')}</span></li>`).join('');
-  if (first) { first = false; $('gIn').value = d.gain_db ?? 'auto'; }
 }
 
 async function poll() {
@@ -459,10 +456,6 @@ async function post(body) {
   const j = await (await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
   if (!j.ok) alert(j.error);
 }
-$('apply').onclick = () => {
-  const g = $('gIn').value.trim(), body = { gain_db: (g === '' || g.toLowerCase() === 'auto') ? 'auto' : parseFloat(g) };
-  post(body);
-};
 $('calBtn').onclick = () => { const v = parseFloat($('refIn').value); if (isNaN(v)) return alert('Informe o nível injetado em dBm');
   post({ cal_ref_dbm: v }); };
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Continuar tela' : 'Pausar tela'; };

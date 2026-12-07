@@ -46,7 +46,6 @@ RUN chmod +x docker-entrypoint.sh && mkdir -p /dados
 
 # Configuração padrão (pode ser trocada no docker-compose.yml ou no comando)
 ENV CANAIS=30 \
-    GANHO=20 \
     CAL=-40 \
     TAXA=3.2e6 \
     PPM=0 \

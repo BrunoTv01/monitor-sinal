@@ -354,14 +354,14 @@ class ISDBTSimSource:
     """Gera um canal ISDB-Tb modo 3 sintético (1-seg QPSK + 12 segmentos 64QAM)
     com ruído AWGN, eco de multipercurso, desvio de frequência e ADC limitado."""
 
-    def __init__(self, ch_freq, rate, gain=20.0, cn_db=28.0, mode=3, gi=1 / 8,
+    def __init__(self, ch_freq, rate, gain=0.0, cn_db=28.0, mode=3, gi=1 / 8,
                  cfo_hz=380.0, echo=(0.2, 1.5e-6), nsym=408, seed=1,
                  camadas=(("QPSK", "2/3", 1), ("64QAM", "3/4", 12))):
         self.name = "Simulação ISDB-T"
         self.ch_freq = ch_freq
         self.freq = ch_freq
         self.rate = rate
-        self._gain = 20.0 if gain is None else gain
+        self._gain = 0.0 if gain is None else gain
         self.cn_db = cn_db
         self.cfo = cfo_hz
         self.loss_db = 0.0                       # perda extra (simula o trajeto)
@@ -433,7 +433,7 @@ class ISDBTSimSource:
         self.freq = f
 
     def set_gain(self, g):
-        self._gain = 20.0 if g is None else g
+        self._gain = 0.0 if g is None else g
 
     @property
     def gain(self):
@@ -450,7 +450,7 @@ class ISDBTSimSource:
         sig = np.sqrt(n0 * self.fs2 / 2)
         x = x + sig * (self.rng.standard_normal(m) + 1j * self.rng.standard_normal(m))
         y = resample_poly(x, self.up, self.down)[:n]
-        y = y * 10 ** ((self._gain - 20 - self.loss_db) / 20) * 10 ** (-22 / 20)
+        y = y * 10 ** ((self._gain - self.loss_db) / 20) * 10 ** (-22 / 20)
         y = np.clip(y.real, -1, 1) + 1j * np.clip(y.imag, -1, 1)
         q = 1 / 512                                       # ADC efetivo ~10 bits após decimação
         y = np.round(y.real / q) * q + 1j * np.round(y.imag / q) * q

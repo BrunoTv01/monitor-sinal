@@ -2,7 +2,7 @@
 # Monta os argumentos do medidor a partir das variáveis de ambiente.
 set -e
 
-ARGS="--port 8080 --host 0.0.0.0 --rate ${TAXA:-3.2e6} --gain ${GANHO:-20} --cal ${CAL:--40} --ppm ${PPM:-0}"
+ARGS="--port 8080 --host 0.0.0.0 --rate ${TAXA:-3.2e6} --cal ${CAL:--40} --ppm ${PPM:-0}"
 
 # até 8 emissoras: CANAIS="24,38,39,42" (CANAL mantido por compatibilidade)
 ARGS="$ARGS --canais ${CANAIS:-${CANAL:-30}}"

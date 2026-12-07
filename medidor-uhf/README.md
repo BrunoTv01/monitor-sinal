@@ -103,7 +103,7 @@ libera o receptor do driver de TV do Linux, instala em `/opt/medidor-uhf`, sobe 
 sudo bash instalar_medidor_uhf.sh --canais 24,38,39,42
 ```
 
-Opções: `--canais LISTA` (até 8, ex.: `24,38,39,42`), `--ganho DB`, `--cal DB`, `--ppm N`, `--porta N` (padrão 8081), `--taxa S/s` (use `2.4e6` em máquina virtual), `--sim` (teste sem receptor).
+Opções: `--canais LISTA` (até 8, ex.: `24,38,39,42`), `--cal DB`, `--ppm N`, `--porta N` (padrão 8081), `--taxa S/s` (use `2.4e6` em máquina virtual), `--sim` (teste sem receptor).
 
 Depois de instalado, administre com o comando `medidor-uhf`:
 
@@ -137,7 +137,7 @@ O primeiro `up` compila a imagem (alguns minutos); depois sobe em segundos e rei
 
 Trocar configuração no mesmo comando:
 ```bash
-CANAIS=24,38,39 GANHO=15 docker compose up -d   # outras emissoras/ganho
+CANAIS=24,38,39 docker compose up -d   # outras emissoras
 SIMULACAO=1 docker compose up -d              # testar sem receptor
 ```
 Ou copie `.env.exemplo` para `.env`, edite e rode `docker compose up -d`.
@@ -145,7 +145,6 @@ Ou copie `.env.exemplo` para `.env`, edite e rode `docker compose up -d`.
 | Variável | Padrão | Função |
 |---|---|---|
 | `CANAIS` | 30 | até 8 canais UHF (14–51), separados por vírgula |
-| `GANHO` | 20 | ganho fixo em dB |
 | `CAL` | -40 | calibração dBFS→dBm |
 | `TAXA` | 3.2e6 | taxa de amostragem (2.4e6 se perder amostras) |
 | `PPM` | 0 | correção do cristal |
@@ -171,23 +170,23 @@ Driver RTL-SDR: Linux `sudo apt install rtl-sdr librtlsdr-dev` (e `blacklist dvb
 ```bash
 python3 uhf_monitor.py --sim                  # teste sem hardware (sinal ISDB-T simulado)
 python3 uhf_monitor.py --sim --sim-cn 18      # simular sinal ruim
-python3 uhf_monitor.py --canais 24,38,39 --gain 20   # RTL-SDR, 3 emissoras
+python3 uhf_monitor.py --canais 24,38,39   # RTL-SDR, 3 emissoras
 python3 uhf_monitor.py --canal 30 --cal -41.3 --dados ./dados
 ```
-Abra **http://localhost:8080**. Opções: `--canais`, `--canal`, `--rate` (padrão 3,2 MS/s; use 2.4e6 se o USB perder amostras), `--gain`, `--cal`, `--ppm`, `--dados`, `--gps`, `--sim`, `--sim-cn`.
+Abra **http://localhost:8080**. Opções: `--canais`, `--canal`, `--rate` (padrão 3,2 MS/s; use 2.4e6 se o USB perder amostras), `--cal`, `--ppm`, `--dados`, `--gps`, `--sim`, `--sim-cn`.
 
 ## Calibração do nível (obrigatória para dBm/dBµV reais)
-1. Use **ganho fixo** (nunca `auto`).
+1. O ganho do receptor é **fixo em 0 dB** e não pode ser alterado — a calibração vale sempre.
 2. Injete na entrada um sinal de nível conhecido (gerador RF, ou um canal medido com um medidor de campo).
 3. Digite o nível real em dBm no campo **Calibrar** do painel (ou passe `--cal`).
-4. Repita se mudar o ganho, e de preferência para cada faixa (baixa/alta do UHF).
+4. De preferência, calibre para cada faixa (baixa/alta do UHF).
 
 ## Limitações (leia!)
 - **BER é estimado**, não contado. BER real exige decodificar todo o fluxo (desentrelaçamento, Viterbi, Reed-Solomon). Em canal com ruído branco o estimado é bom; com interferência impulsiva ou multipercurso forte, o BER real pode ser pior.
 - **MER é medido só no segmento central** (o RTL-SDR captura ~2 MHz por vez). Em canal com multipercurso seletivo, outros segmentos podem ter MER diferente. O segmento central deve ser QPSK ou DQPSK (padrão no Brasil para o 1-seg).
 - **Teto de medida**: o ADC de 8 bits do RTL-SDR limita MER/C/N a cerca de 30–33 dB. Sinais melhores que isso aparecem como ~30 dB.
 - **C/N** usa a guarda entre canais como referência de ruído; se o canal vizinho estiver no ar, o valor fica aproximado (o painel avisa quando o "degrau" é pequeno).
-- Se a "Saturação do ADC" passar de 0,2 %, reduza o ganho (sinal forte demais distorce as medidas).
+- **Ganho fixo em 0 dB** (sem controle automático): garante medições comparáveis entre si. Se a "Saturação do ADC" passar de 0,2 % (sinal muito forte, ex.: tomada de prédio com amplificador), use um **atenuador fixo** (10 ou 20 dB) e some o valor na calibração. Sinais muito fracos (abaixo de ~−80 dBm) podem precisar de um **LNA** antes do receptor.
 
 ## Valores de referência (C/N mínimo, AWGN, BER 2e-4 após Viterbi)
 QPSK 2/3: 6,6 dB · 16QAM 3/4: 14,6 dB · 64QAM 3/4: 20,1 dB · 64QAM 5/6: 21,3 dB · 64QAM 7/8: 22,0 dB.

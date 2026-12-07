@@ -16,7 +16,7 @@ Painel web em http://localhost:8080
 
 Uso:
     python3 uhf_monitor.py                        # aguarda o receptor (canal 30)
-    python3 uhf_monitor.py --canal 25 --gain 20
+    python3 uhf_monitor.py --canais 24,38,39
     python3 uhf_monitor.py --sim                  # modo demonstração
 """
 
@@ -38,6 +38,7 @@ import registro
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FMIN, FMAX = 300e6, 1766e6
+GANHO_FIXO_DB = 0.0          # ganho do receptor: fixo, não pode ser alterado
 
 # Estados do sistema
 AGUARDANDO = "aguardando_receptor"
@@ -100,7 +101,7 @@ class RtlSdrSource:
         self.sdr.center_freq = f
 
     def set_gain(self, g):
-        self.sdr.gain = "auto" if g is None else g
+        self.sdr.gain = GANHO_FIXO_DB          # sempre fixo (modo manual, sem AGC)
 
     @property
     def gain(self):
@@ -170,9 +171,9 @@ class SimMulti:
 
 
 class Monitor:
-    def __init__(self, canais_txt, rate, gain, cal, ppm=0, device=0, pasta_dados=None,
+    def __init__(self, canais_txt, rate, cal, ppm=0, device=0, pasta_dados=None,
                  sim=False, sim_cn=26.0, gps=None):
-        self.rate, self.gain_cfg, self.cal = rate, gain, cal
+        self.rate, self.gain_cfg, self.cal = rate, GANHO_FIXO_DB, cal
         self.ppm, self.device, self.sim, self.sim_cn = ppm, device, sim, sim_cn
         self.gps = gps
         self.reg = registro.Registro(pasta_dados) if pasta_dados else None
@@ -290,11 +291,6 @@ class Monitor:
             self.event("Emissoras: " + ", ".join(_emissora_label(e) for e in novas), "ok")
         if "foco" in p and p["foco"] in {e["canal"] for e in self.emissoras}:
             self.foco = p["foco"]
-        if "gain" in p:
-            self.gain_cfg = p["gain"]
-            self.event(f"Ganho alterado para {'auto' if p['gain'] is None else p['gain']} dB")
-            if self.src:
-                self.src.set_gain(self.gain_cfg)
         if "cal" in p:
             self.cal = p["cal"]
             self.event(f"Calibração definida: {self.cal:.2f} dB")
@@ -623,9 +619,7 @@ def make_handler(mon):
                     kw["emissoras"] = Monitor.validar_emissoras([cfg["canal"]])
                 if cfg.get("foco") not in (None, ""):
                     kw["foco"] = int(cfg["foco"])
-                if "gain_db" in cfg:
-                    g = cfg["gain_db"]
-                    kw["gain"] = None if g in (None, "", "auto") else float(g)
+                # ganho do receptor é fixo (GANHO_FIXO_DB): pedidos de alteração são ignorados
                 if cfg.get("cal_db") not in (None, ""):
                     kw["cal"] = float(cfg["cal_db"])
                 if cfg.get("cal_ref_dbm") not in (None, ""):
@@ -656,7 +650,7 @@ def main():
     p.add_argument("--canais", help="até 8 canais UHF separados por vírgula, ex.: 24,38,39,42")
     p.add_argument("--canal", type=int, help="um único canal UHF (14–69)")
     p.add_argument("--rate", type=float, default=3.2e6, help="taxa de amostragem (padrão 3.2e6; use 2.4e6 se perder amostras)")
-    p.add_argument("--gain", default="20", help="ganho fixo em dB (padrão 20). 'auto' invalida a calibração")
+    p.add_argument("--gain", help=argparse.SUPPRESS)        # ignorado: ganho fixo em 0 dB
     p.add_argument("--cal", type=float, default=-40.0, help="offset dBFS→dBm (ver README)")
     p.add_argument("--ppm", type=int, default=0, help="correção de frequência do cristal")
     p.add_argument("--device", type=int, default=0)
@@ -674,14 +668,13 @@ def main():
         Monitor.validar_emissoras([c for c in canais_txt.replace(";", ",").split(",") if c.strip()])
     except ValueError as e:
         p.error(str(e))
-    gain = None if str(a.gain).lower() == "auto" else float(a.gain)
 
     pasta = os.path.dirname(os.path.abspath(a.log)) if a.log else a.dados
     gps = None
     if a.gps.lower() not in ("nao", "não", "no", "off", "0"):
         gps = gpsmod.GPS(None if a.gps == "auto" else a.gps)
         threading.Thread(target=gps.run, daemon=True).start()
-    mon = Monitor(canais_txt, a.rate, gain, a.cal, a.ppm, a.device, pasta, a.sim, a.sim_cn, gps)
+    mon = Monitor(canais_txt, a.rate, a.cal, a.ppm, a.device, pasta, a.sim, a.sim_cn, gps)
     threading.Thread(target=mon.loop, daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(mon))
     print("Emissoras: " + ", ".join(_emissora_label(e) for e in mon.emissoras) + f" | {a.rate/1e6:.2f} MS/s | "
