@@ -1,0 +1,3 @@
+numpy>=1.21
+scipy>=1.7
+pyrtlsdr>=0.3.0   # só necessário para usar o receptor real (não precisa no modo --sim)

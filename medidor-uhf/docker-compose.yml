@@ -1,0 +1,28 @@
+# Medidor UHF ISDB-Tb
+# Subir tudo com UM comando:   docker compose up -d
+# Painel:                       http://localhost:8081  (ou http://IP-DA-MAQUINA:8081)
+
+services:
+  medidor-uhf:
+    build: .
+    image: medidor-uhf-isdbt:latest
+    container_name: medidor-uhf
+    restart: unless-stopped
+    ports:
+      - "${PORTA:-8081}:8080"
+    environment:
+      CANAL: "${CANAL:-30}"          # canal UHF brasileiro (14–51)
+      FREQ: "${FREQ:-}"              # ou frequência em Hz (tem prioridade sobre CANAL)
+      GANHO: "${GANHO:-20}"          # ganho fixo em dB
+      CAL: "${CAL:--40}"             # calibração dBFS→dBm
+      TAXA: "${TAXA:-3.2e6}"         # use 2.4e6 se o USB perder amostras
+      PPM: "${PPM:-0}"               # correção do cristal
+      SIMULACAO: "${SIMULACAO:-0}"   # 1 = sinal simulado, sem receptor
+      SIM_CN: "${SIM_CN:-26}"
+      LOG: /dados/medicoes.csv
+    volumes:
+      - ./dados:/dados               # medições gravadas em CSV
+    devices:
+      - /dev/bus/usb:/dev/bus/usb    # acesso ao receptor RTL-SDR
+    device_cgroup_rules:
+      - "c 189:* rmw"                # permite desconectar/reconectar o receptor

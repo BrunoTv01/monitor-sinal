@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medidor UHF ISDB-Tb</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --text:#e6edf3; --muted:#8b949e;
+          --ok:#3fb950; --warn:#d29922; --bad:#f85149; --blue:#58a6ff; --violet:#bc8cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:10px 20px; background:var(--panel); border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0; font-weight:600; }
+  .status { display:flex; align-items:center; gap:6px; color:var(--muted); }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--muted); }
+  .dot.on { background:var(--ok); box-shadow:0 0 6px var(--ok); } .dot.err { background:var(--bad); }
+  .controls { margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .controls label, .muted { color:var(--muted); font-size:12px; }
+  input, select, button { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  input { width:100px; }
+  button { cursor:pointer; background:#238636; border-color:#2ea043; }
+  button.sec { background:var(--bg); border-color:var(--line); }
+  main { padding:16px 20px; display:grid; gap:16px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px,1fr)); gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; position:relative; }
+  .card .k { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .card .v { font-size:30px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:4px; white-space:nowrap; }
+  .card .u { font-size:13px; color:var(--muted); margin-left:3px; font-weight:400; }
+  .card .s { font-size:12px; color:var(--muted); margin-top:2px; min-height:16px; }
+  .card.hl { border-left:4px solid var(--muted); }
+  .bar { height:6px; background:var(--line); border-radius:3px; margin-top:8px; overflow:hidden; }
+  .bar > div { height:100%; width:0; background:var(--ok); transition:width .3s; }
+  .grid { display:grid; grid-template-columns:2fr 1fr; gap:16px; }
+  @media (max-width:1000px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .panel h2 { font-size:13px; color:var(--muted); margin:0 0 8px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  canvas { width:100%; display:block; border-radius:4px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td { padding:5px 0; border-bottom:1px solid var(--line); } td:last-child { text-align:right; } td:first-child { color:var(--muted); }
+  .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  #err { display:none; background:#3d1d1f; border:1px solid var(--bad); color:#ffa198; padding:8px 12px; border-radius:6px; }
+  .legend span { margin-left:10px; font-size:11px; font-weight:400; text-transform:none; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📡 Medidor UHF · TV Digital ISDB-Tb</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="stat">conectando…</span></div>
+  <div class="controls">
+    <label>Canal</label><select id="chSel"></select>
+    <label>ou MHz</label><input id="fIn" type="number" step="0.000001" placeholder="manual">
+    <label>Ganho dB</label><input id="gIn" style="width:60px">
+    <button id="apply">Aplicar</button>
+    <button id="pause" class="sec">Pausar</button>
+    <button id="csv" class="sec">Exportar CSV</button>
+  </div>
+</header>
+
+<main>
+  <div id="err"></div>
+
+  <div class="cards">
+    <div class="card hl" id="cLvl"><div class="k">Nível (75 Ω)</div>
+      <div class="v"><span id="dbuv">--</span><span class="u">dBµV</span></div>
+      <div class="s" id="lvlTxt"></div><div class="bar"><div id="lvlBar"></div></div></div>
+    <div class="card"><div class="k">Nível</div>
+      <div class="v"><span id="dbm">--</span><span class="u">dBm</span></div>
+      <div class="s"><span id="dbuv50">--</span> dBµV em 50 Ω</div></div>
+    <div class="card hl" id="cCN"><div class="k">C/N</div>
+      <div class="v"><span id="cn">--</span><span class="u">dB</span></div>
+      <div class="s" id="cnTxt"></div><div class="bar"><div id="cnBar"></div></div></div>
+    <div class="card hl" id="cMER"><div class="k">MER</div>
+      <div class="v"><span id="mer">--</span><span class="u">dB</span></div>
+      <div class="s" id="merTxt"></div><div class="bar"><div id="merBar"></div></div></div>
+    <div class="card hl" id="cBER"><div class="k">BER <span id="berMod">64QAM</span> (pré-Viterbi)</div>
+      <div class="v"><span id="ber">--</span></div>
+      <div class="s">estimado pelo MER</div></div>
+    <div class="card"><div class="k">BER 1-seg QPSK</div>
+      <div class="v"><span id="berq">--</span></div>
+      <div class="s">estimado pelo MER</div></div>
+  </div>
+
+  <div class="grid">
+    <div style="display:grid; gap:16px; align-content:start">
+      <div class="panel">
+        <h2>Espectro do canal <span class="legend"><span style="color:#3fb950">■ sinal</span><span style="color:#d29922">┅ ruído (guarda)</span><span style="color:#58a6ff">│ borda do canal</span></span></h2>
+        <canvas id="spec" height="280"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Histórico <span class="legend"><span style="color:#58a6ff">■ dBµV</span><span style="color:#d29922">■ C/N</span><span style="color:#3fb950">■ MER</span></span></h2>
+        <canvas id="hist" height="200"></canvas>
+      </div>
+    </div>
+    <div style="display:grid; gap:16px; align-content:start">
+      <div class="panel">
+        <h2>Constelação (segmento central) <span class="muted" style="text-transform:none">diferencial</span></h2>
+        <canvas id="const" height="260"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Qualidade do serviço</h2>
+        <div class="row"><span class="muted">Modulação/código da camada principal</span>
+          <select id="modSel"></select></div>
+        <div class="row" style="justify-content:space-between">
+          <span>Margem (MER − C/N mínimo): <b id="margin">--</b> dB</span>
+          <span class="badge" id="quality">--</span></div>
+      </div>
+      <div class="panel">
+        <h2>Sinal detectado</h2>
+        <table>
+          <tr><td>Canal / frequência</td><td id="chf">--</td></tr>
+          <tr><td>Modo / intervalo de guarda</td><td id="mgi">--</td></tr>
+          <tr><td>Desvio de frequência</td><td id="cfo">--</td></tr>
+          <tr><td>Símbolos / portadoras analisadas</td><td id="symc">--</td></tr>
+          <tr><td>Degrau canal ↔ guarda</td><td id="shoulder">--</td></tr>
+          <tr><td>Saturação do ADC</td><td id="clip">--</td></tr>
+          <tr><td>Fonte / ganho</td><td id="srcg">--</td></tr>
+          <tr><td>Calibração dBFS→dBm</td><td id="cal">--</td></tr>
+        </table>
+        <div class="row"><span class="muted">Calibrar: nível real injetado</span>
+          <input id="refIn" type="number" step="0.1" placeholder="dBm" style="width:80px">
+          <button id="calBtn" class="sec">Calibrar</button></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let paused = false, lastTs = 0, first = true, cnReq = {};
+const rows = [];
+const fmt = (v, d = 1) => (v === null || v === undefined || isNaN(v)) ? '--' : Number(v).toFixed(d);
+const fmtBer = b => b === null || b === undefined ? '--' : b < 1e-12 ? '< 1e-12' : b.toExponential(1);
+const color = c => ({ ok: '#3fb950', warn: '#d29922', bad: '#f85149' })[c] || '#8b949e';
+
+// canais UHF brasileiros
+for (let ch = 14; ch <= 51; ch++) {
+  const f = 473 + 6 * (ch - 14) + 1 / 7;
+  $('chSel').add(new Option(`${ch} – ${f.toFixed(3)} MHz`, ch));
+}
+$('chSel').add(new Option('manual', ''));
+
+function canvas(id) {
+  const c = $(id), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = +c.getAttribute('height');
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.fillStyle = '#0d1117'; x.fillRect(0, 0, w, h); x.font = '11px system-ui';
+  return [x, w, h];
+}
+
+function drawSpectrum(d) {
+  const [ctx, w, h] = canvas('spec');
+  const F = d.spectrum.f, P = d.spectrum.p, m = d.metrics;
+  const top = Math.ceil((Math.max(...P) + 5) / 10) * 10, bot = Math.floor((Math.min(...P) - 5) / 10) * 10;
+  const L = 52, B = 22, W = w - L - 8, H = h - B - 6, fmax = 3.3e6;
+  const X = f => L + W * (f + fmax) / (2 * fmax), Y = v => 6 + H * (top - v) / (top - bot);
+  ctx.strokeStyle = '#30363d'; ctx.fillStyle = '#8b949e'; ctx.lineWidth = 1;
+  for (let v = bot; v <= top; v += 10) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(L + W, Y(v)); ctx.stroke(); ctx.fillText(v, 4, Y(v) + 4); }
+  ctx.fillText('dBm/Hz', L + 4, 16);
+  for (let f = -3e6; f <= 3e6; f += 1e6) {
+    ctx.beginPath(); ctx.moveTo(X(f), 6); ctx.lineTo(X(f), 6 + H); ctx.stroke();
+    ctx.fillText(((d.freq_hz + f) / 1e6).toFixed(2), X(f) - 20, h - 6);
+  }
+  ctx.strokeStyle = '#58a6ff';
+  for (const e of [-2.786e6, 2.786e6]) { ctx.beginPath(); ctx.moveTo(X(e), 6); ctx.lineTo(X(e), 6 + H); ctx.stroke(); }
+  const grad = ctx.createLinearGradient(0, 6, 0, 6 + H);
+  grad.addColorStop(0, 'rgba(63,185,80,.45)'); grad.addColorStop(1, 'rgba(63,185,80,0)');
+  ctx.beginPath(); ctx.moveTo(X(F[0]), 6 + H);
+  F.forEach((f, i) => ctx.lineTo(X(f), Y(Math.max(P[i], bot))));
+  ctx.lineTo(X(F[F.length - 1]), 6 + H); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+  ctx.beginPath(); F.forEach((f, i) => i ? ctx.lineTo(X(f), Y(Math.max(P[i], bot))) : ctx.moveTo(X(f), Y(P[i])));
+  ctx.strokeStyle = '#3fb950'; ctx.lineWidth = 1.3; ctx.stroke();
+  // nível de ruído medido na guarda
+  const g = P.filter((_, i) => Math.abs(F[i]) >= 2.9e6 && Math.abs(F[i]) <= 3.1e6).sort((a, b) => a - b);
+  if (g.length) { const nv = g[Math.floor(g.length / 2)]; ctx.setLineDash([4, 4]); ctx.strokeStyle = '#d29922';
+    ctx.beginPath(); ctx.moveTo(L, Y(nv)); ctx.lineTo(L + W, Y(nv)); ctx.stroke(); ctx.setLineDash([]); }
+}
+
+function drawConst(d) {
+  const [ctx, w, h] = canvas('const');
+  const s = Math.min(w, h) - 10, cx = w / 2, cy = h / 2, sc = s / 2 / 1.6;
+  ctx.strokeStyle = '#30363d';
+  ctx.beginPath(); ctx.moveTo(cx - s / 2, cy); ctx.lineTo(cx + s / 2, cy); ctx.moveTo(cx, cy - s / 2); ctx.lineTo(cx, cy + s / 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(88,166,255,.55)';
+  for (const [i, q] of d.constellation) ctx.fillRect(cx + i * sc - 1, cy - q * sc - 1, 2, 2);
+  ctx.strokeStyle = '#f85149';
+  for (const [i, q] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) { ctx.beginPath(); ctx.arc(cx + i * sc, cy - q * sc, 4, 0, 7); ctx.stroke(); }
+  if (!d.constellation.length) { ctx.fillStyle = '#8b949e'; ctx.fillText('sem sincronismo ISDB-T', cx - 60, cy - 10); }
+}
+
+function drawHistory(d) {
+  const [ctx, w, h] = canvas('hist'); const hs = d.history; if (hs.length < 2) return;
+  const t1 = hs[hs.length - 1][0], t0 = t1 - 120, L = 34, R = 34, T = 8, B = 18, W = w - L - R, H = h - T - B;
+  const lv = hs.map(r => r[1]); const lMin = Math.floor(Math.min(...lv) - 3), lMax = Math.ceil(Math.max(...lv) + 3);
+  const X = t => L + W * (t - t0) / 120;
+  ctx.strokeStyle = '#30363d'; ctx.strokeRect(L, T, W, H);
+  ctx.fillStyle = '#8b949e'; ctx.fillText(lMax, 4, T + 9); ctx.fillText(lMin, 4, T + H); ctx.fillText('dBµV', 2, h - 4);
+  ctx.fillText('40', w - R + 4, T + 9); ctx.fillText('0', w - R + 4, T + H); ctx.fillText('dB', w - R + 4, h - 4);
+  ctx.fillText('últimos 2 min', L + W / 2 - 30, h - 4);
+  const line = (idx, f, c) => { ctx.beginPath(); let on = false;
+    hs.forEach(r => { if (r[0] < t0 || r[idx] === null) { on = false; return; } const x = X(r[0]), y = f(r[idx]); on ? ctx.lineTo(x, y) : ctx.moveTo(x, y); on = true; });
+    ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.stroke(); };
+  line(1, v => T + H * (lMax - v) / (lMax - lMin), '#58a6ff');
+  line(2, v => T + H * (1 - Math.min(40, Math.max(0, v)) / 40), '#d29922');
+  line(3, v => T + H * (1 - Math.min(40, Math.max(0, v)) / 40), '#3fb950');
+}
+
+function setCard(id, cls) { $(id).style.borderLeftColor = color(cls); }
+function bar(id, frac, cls) { const b = $(id); b.style.width = Math.max(0, Math.min(1, frac)) * 100 + '%'; b.style.background = color(cls); }
+
+function update(d) {
+  const m = d.metrics, mer = m.mer || {}, locked = mer.locked;
+  const req = cnReq[$('modSel').value] ?? 20.1, mod = $('modSel').value.split(' ')[0];
+
+  $('dbuv').textContent = fmt(m.level_dbuv_75); $('dbm').textContent = fmt(m.power_dbm); $('dbuv50').textContent = fmt(m.level_dbuv_50);
+  const lc = m.level_dbuv_75 < 35 ? 'bad' : m.level_dbuv_75 < 45 ? 'warn' : m.level_dbuv_75 > 85 ? 'warn' : 'ok';
+  $('lvlTxt').textContent = lc === 'bad' ? 'sinal fraco' : m.level_dbuv_75 > 85 ? 'sinal muito forte' : lc === 'warn' ? 'sinal baixo' : 'nível adequado';
+  setCard('cLvl', lc); bar('lvlBar', (m.level_dbuv_75 - 20) / 70, lc);
+
+  $('cn').textContent = fmt(m.cn_db);
+  const cc = m.cn_db === null ? 'bad' : m.cn_db >= req + 6 ? 'ok' : m.cn_db >= req + 3 ? 'warn' : 'bad';
+  $('cnTxt').textContent = m.shoulder_db < 6 ? 'guarda ocupada: valor aproximado' : `mínimo ${req} dB (${$('modSel').value})`;
+  setCard('cCN', cc); bar('cnBar', (m.cn_db ?? 0) / 40, cc);
+
+  $('mer').textContent = locked ? fmt(mer.mer_db) : '--';
+  const mc = !locked ? 'bad' : mer.mer_db >= req + 6 ? 'ok' : mer.mer_db >= req + 3 ? 'warn' : 'bad';
+  $('merTxt').textContent = locked ? `diferencial ${fmt(mer.mer_diff_db)} dB` : (mer.reason || 'sem sinal');
+  setCard('cMER', mc); bar('merBar', locked ? mer.mer_db / 40 : 0, mc);
+
+  const ber = m.ber ? m.ber[mod] : null; $('berMod').textContent = mod;
+  $('ber').textContent = fmtBer(ber); $('berq').textContent = fmtBer(m.ber ? m.ber.QPSK : null);
+  setCard('cBER', ber === null ? 'bad' : ber < 2e-4 ? 'ok' : ber < 1e-2 ? 'warn' : 'bad');
+
+  const marg = locked ? mer.mer_db - req : null;
+  $('margin').textContent = fmt(marg);
+  const q = $('quality');
+  if (marg === null) { q.textContent = 'sem sinal'; q.style.background = '#3d1d1f'; q.style.color = '#f85149'; }
+  else { const [t, c] = marg >= 6 ? ['ÓTIMO', 'ok'] : marg >= 3 ? ['BOM', 'ok'] : marg >= 0 ? ['NO LIMITE', 'warn'] : ['FALHA', 'bad'];
+    q.textContent = t; q.style.background = color(c) + '33'; q.style.color = color(c); }
+
+  $('chf').textContent = `${d.channel ?? '-'} / ${(d.freq_hz / 1e6).toFixed(6)} MHz`;
+  $('mgi').textContent = locked ? `Modo ${mer.mode} / GI ${mer.gi}` : '--';
+  $('cfo').textContent = locked ? `${fmt(mer.cfo_hz, 0)} Hz` : '--';
+  $('symc').textContent = locked ? `${mer.symbols} / ${mer.carriers}` : '--';
+  $('shoulder').textContent = fmt(m.shoulder_db) + ' dB';
+  const cl = $('clip'); cl.textContent = fmt(m.clipping_pct, 2) + ' %'; cl.style.color = m.clipping_pct > 0.2 ? '#f85149' : '';
+  $('srcg').textContent = `${d.source} / ${d.gain_db === null ? 'auto' : fmt(d.gain_db) + ' dB'}`;
+  $('cal').textContent = fmt(d.cal_db, 2) + ' dB';
+
+  if (first) { first = false; $('gIn').value = d.gain_db ?? 'auto';
+    if (d.channel) $('chSel').value = d.channel; else { $('chSel').value = ''; $('fIn').value = (d.freq_hz / 1e6).toFixed(6); } }
+
+  drawSpectrum(d); drawConst(d); drawHistory(d);
+  const b = m.ber || {};
+  rows.push([new Date(d.timestamp * 1000).toISOString(), d.channel ?? '', d.freq_hz, m.power_dbm, m.level_dbuv_75,
+             m.cn_db, locked ? mer.mer_db : '', b.QPSK ?? '', b['16QAM'] ?? '', b['64QAM'] ?? '']);
+  if (rows.length > 50000) rows.shift();
+}
+
+async function poll() {
+  if (!paused) {
+    try {
+      const d = await (await fetch('/api/data', { cache: 'no-store' })).json();
+      if (d.cn_required && !Object.keys(cnReq).length) {
+        cnReq = d.cn_required;
+        for (const k of Object.keys(cnReq)) $('modSel').add(new Option(`${k} (${cnReq[k]} dB)`, k));
+        $('modSel').value = '64QAM 3/4';
+      }
+      $('err').style.display = d.error ? 'block' : 'none'; if (d.error) $('err').textContent = 'Erro no receptor: ' + d.error;
+      if (d.metrics && d.timestamp !== lastTs) {
+        lastTs = d.timestamp; update(d);
+        $('dot').className = d.error ? 'dot err' : 'dot on';
+        $('stat').textContent = `medindo · ${d.source}`;
+      } else if (!d.metrics) $('stat').textContent = 'primeira medição…';
+    } catch (e) { $('dot').className = 'dot err'; $('stat').textContent = 'sem conexão com o servidor'; }
+  }
+  setTimeout(poll, 250);
+}
+
+async function post(body) {
+  const j = await (await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  if (!j.ok) alert(j.error);
+}
+$('apply').onclick = () => {
+  const g = $('gIn').value.trim(), body = { gain_db: (g === '' || g.toLowerCase() === 'auto') ? 'auto' : parseFloat(g) };
+  if ($('fIn').value) body.freq_hz = parseFloat($('fIn').value) * 1e6; else if ($('chSel').value) body.canal = +$('chSel').value;
+  post(body);
+};
+$('chSel').onchange = () => { if ($('chSel').value) $('fIn').value = ''; };
+$('calBtn').onclick = () => { const v = parseFloat($('refIn').value); if (isNaN(v)) return alert('Informe o nível injetado em dBm');
+  post({ cal_ref_dbm: v }); };
+$('modSel').onchange = () => { lastTs = 0; };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Continuar' : 'Pausar'; $('stat').textContent = paused ? 'pausado' : 'medindo'; };
+$('csv').onclick = () => {
+  const head = 'data_hora,canal,freq_hz,nivel_dbm,nivel_dbuv_75ohm,cn_db,mer_db,ber_qpsk,ber_16qam,ber_64qam\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([head + rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' }));
+  a.download = 'medicoes_isdbt.csv'; a.click();
+};
+poll();
+</script>
+</body>
+</html>
