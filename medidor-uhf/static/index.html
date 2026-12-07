@@ -139,17 +139,17 @@
   <div class="grid" style="margin-top:16px">
     <div style="display:grid; gap:16px; align-content:start">
       <div class="panel">
-        <h2>Espectro do canal <span class="legend"><span style="color:#3fb950">■ sinal</span><span style="color:#d29922">┅ ruído (guarda)</span><span style="color:#58a6ff">│ borda do canal</span></span></h2>
+        <h2><span>Espectro do <span class="selCanal" style="color:#e6edf3;text-transform:none;letter-spacing:0;font-size:14px">canal</span></span> <span class="legend"><span style="color:#3fb950">■ sinal</span><span style="color:#d29922">┅ ruído (guarda)</span><span style="color:#58a6ff">│ borda do canal</span></span></h2>
         <canvas id="spec" height="280"></canvas>
       </div>
       <div class="panel">
-        <h2>Histórico <span class="legend"><span style="color:#58a6ff">■ dBµV</span><span style="color:#d29922">■ C/N</span><span style="color:#3fb950">■ MER</span></span></h2>
+        <h2><span>Histórico · <span class="selCanal" style="color:#e6edf3;text-transform:none;letter-spacing:0">--</span></span> <span class="legend"><span style="color:#58a6ff">■ dBµV</span><span style="color:#d29922">■ C/N</span><span style="color:#3fb950">■ MER</span></span></h2>
         <canvas id="hist" height="200"></canvas>
       </div>
     </div>
     <div style="display:grid; gap:16px; align-content:start">
       <div class="panel">
-        <h2>Constelação (segmento central) <span class="muted" style="text-transform:none">diferencial</span></h2>
+        <h2><span>Constelação · <span class="selCanal" style="color:#e6edf3;text-transform:none;letter-spacing:0">--</span></span> <span class="muted" style="text-transform:none">segmento central · diferencial</span></h2>
         <canvas id="const" height="260"></canvas>
       </div>
       <div class="panel" id="pTraj">
@@ -246,6 +246,8 @@ function tabelaEmissoras(d) {
       <td class="muted">${e.t ? 'há ' + dur(now - e.t) : 'aguardando'}</td></tr>`; }).join('');
   $('emTab').querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => { post({ foco: +tr.dataset.c }); lastTs = 0; });
   const f = emissoras.find(e => e.canal === d.foco);
+  if (f) document.querySelectorAll('.selCanal').forEach((el, i) => el.textContent = i === 0
+    ? `${f.nome ? f.nome + ' — ' : ''}canal ${f.canal} (${(f.freq_hz / 1e6).toFixed(3)} MHz)` : `${f.nome ? f.nome + ' · ' : ''}canal ${f.canal}`);
   $('detTitulo').textContent = f ? `Detalhes: ${f.nome ? f.nome + ' — ' : ''}canal ${f.canal} (${(f.freq_hz / 1e6).toFixed(3)} MHz)` : '';
 }
 
@@ -288,7 +290,9 @@ function plotSpec(alvo, F, P, fc, compacto, escala) {
   const X = f => L + W * (f + fmax) / (2 * fmax), Y = v => T + H * (top - v) / (top - bot);
   ctx.font = compacto ? '10px system-ui' : '11px system-ui';
   ctx.strokeStyle = '#30363d'; ctx.fillStyle = '#8b949e'; ctx.lineWidth = 1;
-  for (let v = bot; v <= top; v += compacto ? 20 : 10) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(L + W, Y(v)); ctx.stroke(); ctx.fillText(v, 2, Y(v) + 4); }
+  ctx.textAlign = 'right';
+  for (let v = bot; v <= top; v += compacto ? 20 : 10) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(L + W, Y(v)); ctx.stroke(); ctx.fillText(v, L - 4, Y(v) + 4); }
+  ctx.textAlign = 'left';
   if (!compacto) ctx.fillText('dBm/Hz', L + 4, 16);
   for (let f = -3e6; f <= 3e6; f += compacto ? 3e6 : 1e6) {
     ctx.beginPath(); ctx.moveTo(X(f), T); ctx.lineTo(X(f), T + H); ctx.stroke();
@@ -310,7 +314,19 @@ function plotSpec(alvo, F, P, fc, compacto, escala) {
     ctx.beginPath(); ctx.moveTo(L, Y(nv)); ctx.lineTo(L + W, Y(nv)); ctx.stroke(); ctx.setLineDash([]); }
 }
 
-function drawSpectrum(d) { plotSpec('spec', d.spectrum.f, d.spectrum.p, d.freq_hz, false); }
+function nomeSel(d) {
+  const e = (d.emissoras || []).find(x => x.canal === d.foco);
+  return { curto: (e && e.nome ? e.nome + ' · ' : '') + 'canal ' + d.foco,
+           longo: (e && e.nome ? e.nome + ' — ' : '') + 'canal ' + d.foco + ' (' + (d.freq_hz / 1e6).toFixed(3) + ' MHz)' };
+}
+function drawSpectrum(d) {
+  plotSpec('spec', d.spectrum.f, d.spectrum.p, d.freq_hz, false);
+  const [ctx, w] = [$('spec').getContext('2d'), $('spec').clientWidth], txt = nomeSel(d).longo;
+  ctx.font = '600 14px system-ui'; ctx.textAlign = 'right';
+  const tw = ctx.measureText(txt).width;
+  ctx.fillStyle = 'rgba(13,17,23,.85)'; ctx.fillRect(w - tw - 20, 8, tw + 14, 22);
+  ctx.fillStyle = '#e6edf3'; ctx.fillText(txt, w - 13, 24); ctx.textAlign = 'left';
+}
 
 let specT = {};
 async function pollEspectros() {
