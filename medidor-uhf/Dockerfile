@@ -40,7 +40,7 @@ COPY requirements.txt .
 RUN PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
     pip install --no-cache-dir -r requirements.txt "setuptools<80"
 
-COPY uhf_monitor.py isdbt.py docker-entrypoint.sh ./
+COPY uhf_monitor.py isdbt.py gps.py registro.py docker-entrypoint.sh ./
 COPY static ./static
 RUN chmod +x docker-entrypoint.sh && mkdir -p /dados
 
@@ -53,7 +53,8 @@ ENV CANAL=30 \
     PPM=0 \
     SIMULACAO=0 \
     SIM_CN=26 \
-    LOG=/dados/medicoes.csv \
+    DADOS=/dados \
+    GPS=auto \
     PYTHONUNBUFFERED=1
 
 EXPOSE 8080

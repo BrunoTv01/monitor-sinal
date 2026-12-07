@@ -15,6 +15,8 @@ O painel também mostra espectro do canal, constelação, histórico e uma **mar
 
 ![Painel do medidor](painel.png)
 
+![Relatório de trajeto](relatorio.png)
+
 ## Funciona sem o receptor conectado
 
 O sistema pode ser instalado **antes** de o receptor chegar:
@@ -36,6 +38,44 @@ Além das medições, o painel mostra:
 | **Baixar medições** | baixa o CSV completo gravado no servidor |
 
 Também pelo terminal: `medidor-uhf estado`.
+
+## Medições gravadas (CSV organizado)
+
+As medições são gravadas no **mesmo padrão dos arquivos do medidor de campo** (e do Monitor de Sinal):
+separador `;`, vírgula decimal, UTF-8 — abre direto no Excel em português.
+
+```
+CH;layer;freq;guard interval;NIVEL;C/N;MER;CBER;VBER;Date;Hour;LAT;LONG;SINAL;dBuV_75ohm;Qualidade;Margem_dB;Modo;Desvio_Hz;Lat_graus;Lon_graus;Velocidade_kmh;Satelites;Posicao;Fonte_sinal;Trajeto
+C30;B;569,14;1/8;-68,79;24,4;25,0;0,00003;;07/12/2026;14:41:48;-23°33.5763;-46°39.5141;MEDIO;40,0;BOM;4,9;3;380;-23,559604;-46,658569;30,0;9;GPS;receptor;Rota centro
+```
+
+- As 14 primeiras colunas são idênticas às do medidor de campo; `SINAL` usa as mesmas faixas
+  (BOM ≥ −58,8 dBm · MEDIO ≥ −68,8 · LIMITROFE ≥ −76,8 · SEM SINAL).
+- Colunas extras: nível em dBµV, qualidade (ÓTIMO/BOM/NO LIMITE/FALHA pela margem do MER sobre 64QAM 3/4),
+  coordenadas em graus decimais (para Excel/GIS), velocidade, satélites e nome do trajeto.
+- `CBER` é o BER pré-Viterbi **estimado** pelo MER (64QAM); `VBER` fica vazio (o medidor não decodifica o Viterbi).
+- Arquivos: `dados/medicoes/AAAA-MM-DD.csv` (um por dia) e `dados/trajetos/<trajeto>.csv`.
+  Podem ser copiados direto para `dados/entrada/2026/` do Monitor de Sinal.
+
+## GPS e trajetos
+
+- **GPS USB** (ex.: módulo u-blox USB, tipo "VK-172"): conecte a qualquer momento; o sistema acha sozinho
+  (`/dev/ttyACM*` ou `/dev/ttyUSB*`) e grava latitude/longitude em cada medição.
+  Se usar GPS com chip CH340 no Ubuntu e ele não for encontrado, remova o `brltty`: `sudo apt remove brltty`.
+- **Sem GPS**: no painel, em *GPS e trajeto → Definir ponto fixo*, digite a latitude/longitude do local.
+- **Trajeto**: no painel, dê um nome e clique **Iniciar trajeto**; ao terminar, **Encerrar**.
+
+## Relatório de trajeto
+
+Em **Relatórios e arquivos** (`http://IP:8081/relatorio`):
+
+- lista de trajetos gravados e dos CSV diários para baixar;
+- resumo: distância, duração, nível médio/mín/máx (dBm e dBµV), C/N e MER;
+- distribuição por classe de sinal e por qualidade de serviço;
+- **mapa** com a rota colorida pelo nível (OpenStreetMap; sem internet, mostra só a rota);
+- gráfico de nível e MER ao longo dos km;
+- 15 piores pontos com coordenadas e link para o Google Maps;
+- botões **CSV**, **KML** (Google Earth) e **Imprimir/PDF**.
 
 ## Instalação completa em um comando (Linux / Raspberry Pi)
 
@@ -96,7 +136,7 @@ Ou copie `.env.exemplo` para `.env`, edite e rode `docker compose up -d`.
 | `PORTA` | 8081 | porta do painel |
 | `SIMULACAO` | 0 | 1 = sinal simulado |
 
-Outros comandos úteis: `docker compose logs -f` (ver log) · `docker compose down` (parar) · medições gravadas em `./dados/medicoes.csv`.
+Outros comandos úteis: `docker compose logs -f` (ver log) · `docker compose down` (parar) · medições em `./dados/medicoes/` e trajetos em `./dados/trajetos/`.
 
 **Sistema operacional do host**
 - **Linux (PC ou Raspberry Pi 4/5)**: funciona direto. A imagem já traz o driver RTL-SDR Blog (V3, V4 e V4L) e solta sozinha o driver de TV do kernel.
@@ -140,5 +180,7 @@ Recomenda-se **margem de 3–6 dB** acima do mínimo. Nível típico bom em toma
 ## API
 - `GET /api/data` → JSON com todas as medidas, espectro, constelação, histórico e estado do sistema.
 - `GET /api/status` → estado da coleta, receptor, estatísticas e eventos.
-- `GET /api/csv` → arquivo CSV com todas as medições gravadas.
+- `GET /api/csv` → CSV do dia mais recente.
+- `GET /api/trajetos` · `GET /api/trajeto?id=…` · `GET /api/kml?id=…` · `GET /api/arquivo?tipo=dia|trajeto&nome=…`
+- `POST /api/config` com `{"trajeto": "iniciar", "nome": "…"}`, `{"trajeto": "encerrar"}`, `{"gps_manual": [-23.55, -46.63]}` ou `{"gps_manual": "auto"}`.
 - `POST /api/config` → `{"canal": 30}` ou `{"freq_hz": 569142857}`, `{"gain_db": 20}`, `{"cal_db": -40}`, `{"cal_ref_dbm": -50}`, `{"simulacao": true}`.

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relatórios de trajeto · Medidor UHF</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root { --bg:#f6f8fa; --panel:#fff; --line:#d0d7de; --text:#1f2328; --muted:#656d76; --accent:#0969da;
+          --bom:#1a7f37; --medio:#bf8700; --limitrofe:#e16f24; --sem:#cf222e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:12px 24px; background:#0d1117; color:#e6edf3; }
+  header h1 { margin:0; font-size:18px; font-weight:600; }
+  header a { color:#58a6ff; text-decoration:none; margin-left:auto; }
+  .wrap { display:grid; grid-template-columns:300px 1fr; gap:20px; padding:20px 24px; max-width:1500px; margin:0 auto; }
+  @media (max-width:1000px) { .wrap { grid-template-columns:1fr; } }
+  aside h2, main h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
+  .list { display:grid; gap:8px; margin-bottom:22px; }
+  .item { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; cursor:pointer; }
+  .item:hover { border-color:var(--accent); } .item.sel { border-color:var(--accent); box-shadow:0 0 0 2px #0969da33; }
+  .item b { display:block; } .item small { color:var(--muted); }
+  .rec { color:var(--sem); font-weight:600; }
+  .files a { display:flex; justify-content:space-between; padding:6px 10px; background:var(--panel); border:1px solid var(--line); border-radius:6px; margin-bottom:6px; color:var(--text); text-decoration:none; }
+  .files a:hover { border-color:var(--accent); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:16px; }
+  .title { display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px; }
+  .title h1 { font-size:22px; margin:0; flex:1; min-width:250px; }
+  .title .sub { color:var(--muted); width:100%; }
+  .btn { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 12px; color:var(--text); text-decoration:none; cursor:pointer; font:inherit; }
+  .btn:hover { border-color:var(--accent); color:var(--accent); }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .kpi { border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:#fff; }
+  .kpi .k { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; }
+  .kpi .v { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .kpi .s { font-size:12px; color:var(--muted); }
+  .bar { display:flex; height:26px; border-radius:6px; overflow:hidden; margin:8px 0; }
+  .bar div { display:flex; align-items:center; justify-content:center; color:#fff; font-size:12px; font-weight:600; min-width:0; white-space:nowrap; overflow:hidden; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+  .legend i { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+  #map { height:440px; border-radius:6px; border:1px solid var(--line); }
+  #mapFallback { display:none; width:100%; height:440px; border:1px solid var(--line); border-radius:6px; }
+  canvas#chart { width:100%; height:260px; display:block; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:13px; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; } th { color:var(--muted); font-weight:600; background:#f6f8fa; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:9px; color:#fff; font-size:11px; font-weight:600; }
+  .empty { color:var(--muted); padding:40px; text-align:center; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:16px; } @media (max-width:1000px) { .two { grid-template-columns:1fr; } }
+  @media print {
+    header, aside, .noprint { display:none !important; }
+    .wrap { display:block; padding:0; } body { background:#fff; }
+    .card { break-inside:avoid; border:none; padding:0 0 12px; }
+    #map { height:380px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>📍 Relatórios de trajeto</h1>
+  <a href="/">← Voltar ao painel</a>
+</header>
+<div class="wrap">
+  <aside>
+    <h2>Trajetos gravados</h2>
+    <div class="list" id="list"><div class="empty">Carregando…</div></div>
+    <h2>Medições por dia (CSV)</h2>
+    <div class="files" id="files"></div>
+  </aside>
+  <main id="rep"><div class="card empty">Selecione um trajeto à esquerda.<br><br>
+    Para gravar um trajeto, use o botão <b>Iniciar trajeto</b> no painel.</div></main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const COR = { 'BOM': '#1a7f37', 'MEDIO': '#bf8700', 'LIMITROFE': '#e16f24', 'SEM SINAL': '#cf222e' };
+const NOME = { 'BOM': 'Bom', 'MEDIO': 'Médio', 'LIMITROFE': 'Limítrofe', 'SEM SINAL': 'Sem sinal' };
+const QCOR = { 'OTIMO': '#1a7f37', 'BOM': '#2da44e', 'NO LIMITE': '#bf8700', 'FALHA': '#cf222e', 'SEM SINAL': '#6e7781' };
+const fmt = (v, d = 1) => v == null || isNaN(v) ? '--' : Number(v).toFixed(d).replace('.', ',');
+const dt = t => t ? new Date(t * 1000).toLocaleString('pt-BR') : '--';
+const dur = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}h ${m}min` : m ? `${m}min ${s % 60}s` : `${s}s`; };
+const tam = b => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' kB' : (b / 1048576).toFixed(1) + ' MB';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+let map = null, sel = new URLSearchParams(location.search).get('id');
+
+async function carregarLista() {
+  const d = await (await fetch('/api/trajetos', { cache: 'no-store' })).json();
+  const L = d.trajetos || [];
+  $('list').innerHTML = L.length ? L.map(t => `
+    <div class="item ${t.id === sel ? 'sel' : ''}" data-id="${esc(t.id)}">
+      <b>${esc(t.nome)} ${t.fim ? '' : '<span class="rec">● gravando</span>'}</b>
+      <small>${dt(t.inicio)} · canal ${t.canal ?? '-'}<br>${t.pontos} pontos · ${fmt(t.distancia_m / 1000, 2)} km</small>
+    </div>`).join('') : '<div class="empty">Nenhum trajeto gravado ainda.</div>';
+  document.querySelectorAll('.item').forEach(el => el.onclick = () => abrir(el.dataset.id));
+  $('files').innerHTML = (d.arquivos || []).map(a =>
+    `<a href="/api/arquivo?tipo=dia&nome=${encodeURIComponent(a.nome)}"><span>📄 ${esc(a.nome)}</span><small>${tam(a.bytes)}</small></a>`).join('')
+    || '<div class="empty" style="padding:10px">Nenhum arquivo ainda.</div>';
+  if (sel) abrir(sel, false);
+}
+
+async function abrir(id, push = true) {
+  sel = id;
+  document.querySelectorAll('.item').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
+  if (push) history.replaceState(null, '', '?id=' + encodeURIComponent(id));
+  const r = await fetch('/api/trajeto?id=' + encodeURIComponent(id), { cache: 'no-store' });
+  if (!r.ok) { $('rep').innerHTML = '<div class="card empty">Trajeto não encontrado.</div>'; return; }
+  render(await r.json());
+}
+
+function kpi(k, v, u, s) { return `<div class="kpi"><div class="k">${k}</div><div class="v">${v}<small style="font-size:13px;color:var(--muted)"> ${u}</small></div><div class="s">${s || ''}</div></div>`; }
+
+function render(d) {
+  const m = d.meta, R = d.resumo, comGps = R.pontos_gps > 1;
+  const n = R.nivel_dbm || {}, u = R.nivel_dbuv || {}, c = R.cn_db || {}, e = R.mer_db || {};
+  const classes = ['BOM', 'MEDIO', 'LIMITROFE', 'SEM SINAL'];
+  const qual = ['OTIMO', 'BOM', 'NO LIMITE', 'FALHA'];
+  const fq = m.freq_hz ? (m.freq_hz / 1e6).toFixed(3).replace('.', ',') + ' MHz' : '';
+  $('rep').innerHTML = `
+  <div class="card">
+    <div class="title">
+      <h1>${esc(m.nome)}</h1>
+      <span class="noprint" style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn" href="/api/arquivo?tipo=trajeto&nome=${encodeURIComponent(m.id)}">⬇ CSV</a>
+        <a class="btn" href="/api/kml?id=${encodeURIComponent(m.id)}">⬇ KML (Google Earth)</a>
+        <button class="btn" onclick="window.print()">🖨 Imprimir / PDF</button>
+      </span>
+      <div class="sub">Canal ${m.canal ?? '-'} (${fq}) · ${dt(m.inicio)} até ${m.fim ? dt(m.fim) : '<span class="rec">em andamento</span>'}
+        ${m.obs ? ' · ' + esc(m.obs) : ''}</div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Resumo</h2>
+    <div class="kpis">
+      ${kpi('Distância', fmt(R.distancia_km, 2), 'km', comGps ? R.pontos_gps + ' pontos com GPS' : 'sem coordenadas GPS')}
+      ${kpi('Duração', dur(R.duracao_s), '', R.pontos + ' medições')}
+      ${kpi('Nível médio', fmt(n.media), 'dBm', `mín ${fmt(n.min)} · máx ${fmt(n.max)}`)}
+      ${kpi('Nível médio', fmt(u.media), 'dBµV', `mín ${fmt(u.min)} · máx ${fmt(u.max)}`)}
+      ${kpi('C/N médio', fmt(c.media), 'dB', `mín ${fmt(c.min)} · máx ${fmt(c.max)}`)}
+      ${kpi('MER médio', fmt(e.media), 'dB', `mín ${fmt(e.min)} · máx ${fmt(e.max)}`)}
+    </div>
+    <h2 style="margin-top:18px">Nível de sinal (classes do medidor de campo)</h2>
+    <div class="bar">${classes.map(k => R.classes[k].pct > 0 ? `<div style="width:${R.classes[k].pct}%;background:${COR[k]}" title="${NOME[k]}: ${R.classes[k].n}">${R.classes[k].pct >= 7 ? fmt(R.classes[k].pct, 0) + '%' : ''}</div>` : '').join('')}</div>
+    <div class="legend">${classes.map(k => `<span><i style="background:${COR[k]}"></i>${NOME[k]}: <b>${fmt(R.classes[k].pct)}%</b> (${R.classes[k].n})</span>`).join('')}</div>
+    <div class="s" style="color:var(--muted);font-size:12px;margin-top:4px">Bom ≥ −58,8 dBm · Médio ≥ −68,8 · Limítrofe ≥ −76,8 · abaixo: Sem sinal</div>
+    <h2 style="margin-top:18px">Qualidade do serviço (MER vs 64QAM 3/4)</h2>
+    <div class="bar">${qual.map(k => R.qualidade[k].pct > 0 ? `<div style="width:${R.qualidade[k].pct}%;background:${QCOR[k]}">${R.qualidade[k].pct >= 7 ? fmt(R.qualidade[k].pct, 0) + '%' : ''}</div>` : '').join('')}</div>
+    <div class="legend">${qual.map(k => `<span><i style="background:${QCOR[k]}"></i>${k === 'OTIMO' ? 'Ótimo' : k === 'NO LIMITE' ? 'No limite' : k[0] + k.slice(1).toLowerCase()}: <b>${fmt(R.qualidade[k].pct)}%</b></span>`).join('')}</div>
+  </div>
+  <div class="card">
+    <h2>Mapa do trajeto</h2>
+    ${comGps ? `<div id="map"></div><canvas id="mapFallback"></canvas>
+      <div class="legend" style="margin-top:8px">${classes.map(k => `<span><i style="background:${COR[k]}"></i>${NOME[k]}</span>`).join('')}</div>`
+      : '<div class="empty">Este trajeto não tem coordenadas (GPS não conectado). Conecte um GPS USB ou defina um ponto fixo no painel.</div>'}
+  </div>
+  <div class="card">
+    <h2>Nível e MER ao longo do ${comGps ? 'trajeto (km)' : 'tempo (medições)'}</h2>
+    <canvas id="chart"></canvas>
+    <div class="legend" style="margin-top:6px"><span><i style="background:#0969da"></i>Nível (dBm)</span><span><i style="background:#8250df"></i>MER (dB)</span><span style="color:var(--muted)">linhas: limites Bom / Médio / Limítrofe</span></div>
+  </div>
+  <div class="card">
+    <h2>15 piores pontos (menor nível)</h2>
+    <table><thead><tr><th>Data / hora</th><th>Latitude</th><th>Longitude</th><th>Nível dBm</th><th>dBµV</th><th>C/N</th><th>MER</th><th>Sinal</th><th class="noprint">Mapa</th></tr></thead>
+    <tbody>${d.piores.map(p => `<tr><td>${p.data} ${p.hora}</td><td>${esc(p.lat_gm) || '--'}</td><td>${esc(p.lon_gm) || '--'}</td>
+      <td>${fmt(p.nivel, 2)}</td><td>${fmt(p.dbuv)}</td><td>${fmt(p.cn)}</td><td>${fmt(p.mer)}</td>
+      <td><span class="tag" style="background:${COR[p.sinal] || '#6e7781'}">${NOME[p.sinal] || esc(p.sinal)}</span></td>
+      <td class="noprint">${p.lat != null ? `<a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank">ver</a>` : ''}</td></tr>`).join('')}</tbody></table>
+  </div>`;
+  desenharGrafico(d.pontos, comGps);
+  if (comGps) desenharMapa(d.pontos);
+}
+
+function desenharMapa(P) {
+  const pts = P.filter(p => p.lat != null);
+  if (typeof L === 'undefined') return mapaSimples(pts);
+  if (map) { map.remove(); map = null; }
+  map = L.map('map', { preferCanvas: true });
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  L.polyline(pts.map(p => [p.lat, p.lon]), { color: '#6e7781', weight: 2, opacity: .6 }).addTo(map);
+  for (const p of pts) {
+    L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 1, fillColor: COR[p.sinal] || '#6e7781', fillOpacity: .95 })
+      .bindPopup(`<b>${fmt(p.nivel, 2)} dBm</b> (${fmt(p.dbuv)} dBµV)<br>C/N ${fmt(p.cn)} dB · MER ${fmt(p.mer)} dB<br>${NOME[p.sinal] || ''} · ${p.data} ${p.hora}`)
+      .addTo(map);
+  }
+  map.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lon])).pad(0.08));
+}
+
+function mapaSimples(pts) {      // sem internet para o mapa: desenha só a rota
+  $('map').style.display = 'none';
+  const c = $('mapFallback'); c.style.display = 'block';
+  const w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1;
+  c.width = w * dpr; c.height = h * dpr; const x = c.getContext('2d'); x.scale(dpr, dpr);
+  const la = pts.map(p => p.lat), lo = pts.map(p => p.lon);
+  const [a0, a1, o0, o1] = [Math.min(...la), Math.max(...la), Math.min(...lo), Math.max(...lo)];
+  const k = Math.min((w - 40) / ((o1 - o0) * Math.cos(a0 * Math.PI / 180) || 1), (h - 40) / ((a1 - a0) || 1));
+  const X = o => 20 + (o - o0) * Math.cos(a0 * Math.PI / 180) * k, Y = a => h - 20 - (a - a0) * k;
+  x.fillStyle = '#f6f8fa'; x.fillRect(0, 0, w, h);
+  x.strokeStyle = '#999'; x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(X(p.lon), Y(p.lat)) : x.moveTo(X(p.lon), Y(p.lat))); x.stroke();
+  for (const p of pts) { x.fillStyle = COR[p.sinal] || '#999'; x.beginPath(); x.arc(X(p.lon), Y(p.lat), 4, 0, 7); x.fill(); }
+  x.fillStyle = '#656d76'; x.fillText('Mapa de fundo indisponível (sem acesso à internet) — mostrando só a rota', 10, 14);
+}
+
+function desenharGrafico(P, porKm) {
+  const c = $('chart'), w = c.clientWidth, h = 260, dpr = devicePixelRatio || 1;
+  c.width = w * dpr; c.height = h * dpr; const x = c.getContext('2d'); x.scale(dpr, dpr);
+  const pts = P.filter(p => p.nivel != null); if (pts.length < 2) return;
+  const xs = pts.map((p, i) => porKm ? p.dist_km : i), xmax = Math.max(...xs) || 1;
+  const nv = pts.map(p => p.nivel), top = Math.ceil((Math.max(...nv) + 3) / 10) * 10, bot = Math.min(-90, Math.floor((Math.min(...nv) - 3) / 10) * 10);
+  const Lm = 46, Rm = 40, T = 22, B = 26, W = w - Lm - Rm, H = h - T - B;
+  const X = v => Lm + W * v / xmax, Y = v => T + H * (top - v) / (top - bot), Ym = v => T + H * (1 - Math.min(40, Math.max(0, v)) / 40);
+  x.font = '11px system-ui'; x.strokeStyle = '#d0d7de'; x.fillStyle = '#656d76';
+  for (let v = bot; v <= top; v += 10) { x.beginPath(); x.moveTo(Lm, Y(v)); x.lineTo(Lm + W, Y(v)); x.stroke(); x.fillText(v, 6, Y(v) + 4); }
+  for (let i = 0; i <= 5; i++) { const v = xmax * i / 5; x.fillText(porKm ? v.toFixed(1) + ' km' : Math.round(v), X(v) - 12, h - 8); }
+  for (const v of [0, 10, 20, 30, 40]) x.fillText(v, w - Rm + 8, Ym(v) + 4);
+  x.fillText('dBm', 6, 11); x.fillText('MER dB', w - Rm - 4, 11);
+  [[-58.8, '#1a7f37'], [-68.8, '#bf8700'], [-76.8, '#e16f24']].forEach(([v, cor]) => {
+    if (v < bot || v > top) return; x.setLineDash([5, 4]); x.strokeStyle = cor; x.beginPath(); x.moveTo(Lm, Y(v)); x.lineTo(Lm + W, Y(v)); x.stroke(); x.setLineDash([]); });
+  const line = (f, cor) => { x.beginPath(); let on = false; pts.forEach((p, i) => { const v = f(p); if (v == null) { on = false; return; }
+    const px = X(xs[i]), py = v; on ? x.lineTo(px, py) : x.moveTo(px, py); on = true; }); x.strokeStyle = cor; x.lineWidth = 1.6; x.stroke(); x.lineWidth = 1; };
+  line(p => p.mer == null ? null : Ym(p.mer), '#8250df');
+  line(p => Y(p.nivel), '#0969da');
+}
+
+carregarLista();
+setInterval(() => { if (document.querySelector('.rec')) carregarLista(); }, 15000);
+</script>
+</body>
+</html>

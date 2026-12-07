@@ -28,10 +28,13 @@ import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlparse
 
 import numpy as np
 
+import gps as gpsmod
 import isdbt
+import registro
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FMIN, FMAX = 300e6, 1766e6
@@ -120,11 +123,14 @@ class RtlSdrSource:
 # Laço de coleta
 # --------------------------------------------------------------------------
 class Monitor:
-    def __init__(self, freq, rate, gain, cal, ppm=0, device=0, log_path=None,
-                 sim=False, sim_cn=26.0):
+    def __init__(self, freq, rate, gain, cal, ppm=0, device=0, pasta_dados=None,
+                 sim=False, sim_cn=26.0, gps=None):
         self.freq, self.rate, self.gain_cfg, self.cal = freq, rate, gain, cal
         self.ppm, self.device, self.sim, self.sim_cn = ppm, device, sim, sim_cn
-        self.log_path = log_path
+        self.gps = gps
+        self.reg = registro.Registro(pasta_dados) if pasta_dados else None
+        if self.gps:
+            self.gps.definir_sim(sim)
         self.src = None
         self.status = SIMULACAO if sim else "iniciando"
         self.status_msg = ""
@@ -139,17 +145,6 @@ class Monitor:
         self.n_meas_total = 0
         self.last_meas = None
         self.running = True
-        self.log_file = self.log_writer = None
-        if log_path:
-            os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
-            new = not os.path.exists(log_path)
-            self.log_file = open(log_path, "a", newline="")
-            self.log_writer = csv.writer(self.log_file)
-            if new:
-                self.log_writer.writerow(
-                    ["data_hora", "canal", "freq_hz", "ganho_db", "nivel_dbm", "nivel_dbuv_75ohm",
-                     "cn_db", "mer_db", "ber_qpsk", "ber_16qam", "ber_64qam", "modo", "gi",
-                     "desvio_hz", "clipping_pct", "fonte"])
         self.event("Sistema iniciado" + (" em modo demonstração" if sim else ""))
 
     # ---- eventos e configuração ------------------------------------------
@@ -171,6 +166,8 @@ class Monitor:
             self._close_source()
             self.history.clear()
             self.state.pop("metrics", None)
+            if self.gps:
+                self.gps.definir_sim(self.sim)
             self.event("Modo demonstração ligado" if self.sim else "Modo demonstração desligado — usando o receptor")
             self.status = SIMULACAO if self.sim else AGUARDANDO
         if "freq" in p:
@@ -188,6 +185,23 @@ class Monitor:
         if "cal" in p:
             self.cal = p["cal"]
             self.event(f"Calibração definida: {self.cal:.2f} dB")
+        if "trajeto" in p and self.reg:
+            acao, nome = p["trajeto"]
+            try:
+                if acao == "iniciar":
+                    t = self.reg.iniciar(nome, self.freq)
+                    self.event(f"Trajeto iniciado: {t['nome']}", "ok")
+                else:
+                    t = self.reg.encerrar()
+                    self.event(f"Trajeto encerrado: {t['nome']} — {t['pontos']} pontos, "
+                               f"{t['distancia_m']/1000:.2f} km", "ok")
+            except ValueError as e:
+                self.event(str(e), "aviso")
+        if "gps_manual" in p and self.gps:
+            if p["gps_manual"] is None:
+                self.gps.usar_automatico()
+            else:
+                self.gps.definir_manual(*p["gps_manual"])
         if "cal_ref_dbm" in p and self.state.get("metrics"):
             self.cal = p["cal_ref_dbm"] - self.state["metrics"]["power_dbfs"]
             self.event(f"Calibrado com referência {p['cal_ref_dbm']} dBm → offset {self.cal:.2f} dB")
@@ -232,6 +246,9 @@ class Monitor:
     def loop(self):
         while self.running:
             self._apply_pending()
+            if self.gps:
+                for ev in self.gps.pegar_eventos():
+                    self.event(ev, "ok" if "conectado em" in ev or "fix" in ev else "aviso" if "desconectado" in ev else "info")
             if self.src is None:
                 self.src = self._open_source()
                 if self.src is None:
@@ -240,6 +257,9 @@ class Monitor:
                     continue
                 self.collect_since = time.time()
                 self.n_meas = 0
+            pos = self.gps.posicao() if self.gps else None
+            if self.sim and isinstance(self.src, isdbt.ISDBTSimSource):
+                self._perda_simulada(pos)
             try:
                 r = isdbt.measure_channel(self.src, self.freq, self.rate, self.cal)
             except Exception as e:
@@ -255,20 +275,22 @@ class Monitor:
             self.n_meas += 1
             self.n_meas_total += 1
             self.last_meas = time.time()
+            if self.reg:
+                try:
+                    self.reg.gravar(r, self.freq, pos, "simulacao" if self.sim else "receptor")
+                except Exception as e:
+                    self.event(f"Erro ao gravar medição: {e}", "erro")
             self._publish(r)
-            self._log_csv(r)
 
-    def _log_csv(self, r):
-        if not self.log_writer:
+    def _perda_simulada(self, pos):
+        """No modo demonstração, o nível cai com a distância de um transmissor fictício."""
+        if not pos:
+            self.src.loss_db, self.src.cn_db = 0.0, self.sim_cn
             return
-        mer = r["mer"]
-        b = r["ber"] or {}
-        self.log_writer.writerow(
-            [time.strftime("%Y-%m-%d %H:%M:%S"), isdbt.freq_to_channel(self.freq), self.freq,
-             self.src.gain if self.src else None, r["power_dbm"], r["level_dbuv_75"], r["cn_db"],
-             mer.get("mer_db"), b.get("QPSK"), b.get("16QAM"), b.get("64QAM"), mer.get("mode"),
-             mer.get("gi"), mer.get("cfo_hz"), r["clipping_pct"], "simulacao" if self.sim else "receptor"])
-        self.log_file.flush()
+        d = max(gpsmod.distancia_m(-23.5566, -46.6544, pos["lat"], pos["lon"]), 50)
+        perda = 26 * np.log10(d / 250) - 8 + 3 * np.sin(time.time() / 7)
+        self.src.loss_db = float(np.clip(perda, -8, 24))
+        self.src.cn_db = float(np.clip(self.sim_cn + 6 - 0.9 * self.src.loss_db, 4, 34))
 
     def _publish(self, r):
         now = time.time()
@@ -300,8 +322,9 @@ class Monitor:
 
     def system_info(self):
         size = None
-        if self.log_path and os.path.exists(self.log_path):
-            size = os.path.getsize(self.log_path)
+        if self.reg:
+            arqs = self.reg.arquivos_dia()
+            size = sum(a["bytes"] for a in arqs) if arqs else None
         return {
             "status": self.status,
             "status_msg": self.status_msg,
@@ -315,6 +338,8 @@ class Monitor:
             "ultima_medicao": self.last_meas,
             "csv_bytes": size,
             "eventos": list(self.events)[:40],
+            "gps": self.gps.info() if self.gps else None,
+            "trajeto": self.reg.ativo() if self.reg else None,
         }
 
     def snapshot(self):
@@ -327,8 +352,10 @@ class Monitor:
         self.running = False
         time.sleep(0.3)
         self._close_source()
-        if self.log_file:
-            self.log_file.close()
+        if self.reg:
+            self.reg.fechar()
+        if self.gps:
+            self.gps.stop()
 
 
 # --------------------------------------------------------------------------
@@ -350,22 +377,52 @@ def make_handler(mon):
             self.end_headers()
             self.wfile.write(data)
 
+        def _arquivo(self, caminho, ctype, nome):
+            with open(caminho, "rb") as f:
+                self._send(200, f.read(), ctype,
+                           {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(nome)}"})
+
         def do_GET(self):
-            path = self.path.split("?")[0]
+            u = urlparse(self.path)
+            path, q = u.path, {k: v[0] for k, v in parse_qs(u.query).items()}
+            reg = mon.reg
             if path in ("/", "/index.html"):
                 with open(os.path.join(HERE, "static", "index.html"), "rb") as f:
+                    self._send(200, f.read(), "text/html; charset=utf-8")
+            elif path in ("/relatorio", "/relatorio.html"):
+                with open(os.path.join(HERE, "static", "relatorio.html"), "rb") as f:
                     self._send(200, f.read(), "text/html; charset=utf-8")
             elif path == "/api/data":
                 self._send(200, json.dumps(mon.snapshot()), "application/json")
             elif path == "/api/status":
                 self._send(200, json.dumps(mon.system_info()), "application/json")
-            elif path == "/api/csv":
-                if mon.log_path and os.path.exists(mon.log_path):
-                    with open(mon.log_path, "rb") as f:
-                        self._send(200, f.read(), "text/csv; charset=utf-8",
-                                   {"Content-Disposition": 'attachment; filename="medicoes_uhf.csv"'})
-                else:
-                    self._send(404, "nenhuma medição gravada ainda", "text/plain; charset=utf-8")
+            elif path == "/api/trajetos" and reg:
+                self._send(200, json.dumps({"trajetos": reg.listar(), "ativo": reg.ativo(),
+                                            "arquivos": reg.arquivos_dia()}), "application/json")
+            elif path == "/api/trajeto" and reg:
+                meta = next((t for t in reg.listar() if t["id"] == q.get("id")), None)
+                csvp = reg.caminho_seguro("trajeto", q.get("id", ""))
+                if not meta or not csvp or not os.path.exists(csvp):
+                    return self._send(404, json.dumps({"erro": "trajeto não encontrado"}), "application/json")
+                self._send(200, json.dumps(registro.relatorio(meta, csvp)), "application/json")
+            elif path == "/api/kml" and reg:
+                meta = next((t for t in reg.listar() if t["id"] == q.get("id")), None)
+                csvp = reg.caminho_seguro("trajeto", q.get("id", ""))
+                if not meta or not csvp:
+                    return self._send(404, "trajeto não encontrado", "text/plain; charset=utf-8")
+                self._send(200, registro.kml(meta, csvp), "application/vnd.google-earth.kml+xml",
+                           {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(meta['id'])}.kml"})
+            elif path == "/api/arquivo" and reg:
+                tipo, nome = q.get("tipo", "dia"), q.get("nome", "")
+                caminho = reg.caminho_seguro(tipo, nome)
+                if not caminho or not os.path.exists(caminho):
+                    return self._send(404, "arquivo não encontrado", "text/plain; charset=utf-8")
+                self._arquivo(caminho, "text/csv; charset=utf-8", os.path.basename(caminho))
+            elif path == "/api/csv" and reg:
+                arqs = reg.arquivos_dia()
+                if not arqs:
+                    return self._send(404, "nenhuma medição gravada ainda", "text/plain; charset=utf-8")
+                self._arquivo(os.path.join(reg.pasta_dia, arqs[0]["nome"]), "text/csv; charset=utf-8", arqs[0]["nome"])
             else:
                 self._send(404, "não encontrado", "text/plain; charset=utf-8")
 
@@ -395,6 +452,17 @@ def make_handler(mon):
                     kw["cal_ref_dbm"] = float(cfg["cal_ref_dbm"])
                 if "simulacao" in cfg:
                     kw["sim"] = bool(cfg["simulacao"])
+                if cfg.get("trajeto") in ("iniciar", "encerrar"):
+                    kw["trajeto"] = (cfg["trajeto"], str(cfg.get("nome", ""))[:80])
+                if "gps_manual" in cfg:
+                    g = cfg["gps_manual"]
+                    if g in (None, "", "auto"):
+                        kw["gps_manual"] = None
+                    else:
+                        lat, lon = float(g[0]), float(g[1])
+                        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                            raise ValueError("coordenadas inválidas")
+                        kw["gps_manual"] = (lat, lon)
                 mon.configure(**kw)
                 self._send(200, json.dumps({"ok": True}), "application/json")
             except Exception as e:
@@ -414,7 +482,9 @@ def main():
     p.add_argument("--device", type=int, default=0)
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--host", default="0.0.0.0")
-    p.add_argument("--log", help="arquivo CSV para gravar as medições")
+    p.add_argument("--dados", default="dados", help="pasta onde gravar medições e trajetos (padrão ./dados)")
+    p.add_argument("--log", help=argparse.SUPPRESS)          # compatibilidade: usa a pasta do arquivo
+    p.add_argument("--gps", default="auto", help="'auto' (procura GPS USB), caminho (/dev/ttyACM0) ou 'nao'")
     p.add_argument("--sim", action="store_true", help="inicia em modo demonstração (sinal simulado)")
     p.add_argument("--sim-cn", type=float, default=26.0, help="C/N do sinal simulado (dB)")
     a = p.parse_args()
@@ -424,7 +494,12 @@ def main():
         p.error("frequência fora da faixa 300–1766 MHz")
     gain = None if str(a.gain).lower() == "auto" else float(a.gain)
 
-    mon = Monitor(freq, a.rate, gain, a.cal, a.ppm, a.device, a.log, a.sim, a.sim_cn)
+    pasta = os.path.dirname(os.path.abspath(a.log)) if a.log else a.dados
+    gps = None
+    if a.gps.lower() not in ("nao", "não", "no", "off", "0"):
+        gps = gpsmod.GPS(None if a.gps == "auto" else a.gps)
+        threading.Thread(target=gps.run, daemon=True).start()
+    mon = Monitor(freq, a.rate, gain, a.cal, a.ppm, a.device, pasta, a.sim, a.sim_cn, gps)
     threading.Thread(target=mon.loop, daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(mon))
     ch = isdbt.freq_to_channel(freq)

@@ -19,9 +19,13 @@ services:
       PPM: "${PPM:-0}"               # correção do cristal
       SIMULACAO: "${SIMULACAO:-0}"   # 1 = inicia em modo demonstração
       SIM_CN: "${SIM_CN:-26}"
-      LOG: /dados/medicoes.csv
+      GPS: "${GPS:-auto}"            # auto = procura GPS USB; ou /hostdev/ttyACM0; ou nao
+      DADOS: /dados
     volumes:
-      - ./dados:/dados               # medições gravadas em CSV
+      - ./dados:/dados               # medições (dados/medicoes) e trajetos (dados/trajetos)
       - /dev/bus/usb:/dev/bus/usb    # USB do host: o receptor pode ser conectado com o sistema rodando
+      - /dev:/hostdev:ro             # para achar o GPS USB (ttyACM/ttyUSB) conectado a qualquer momento
     device_cgroup_rules:
-      - "c 189:* rmw"                # permite acessar receptores conectados depois (USB)
+      - "c 189:* rmw"                # receptor RTL-SDR (USB)
+      - "c 166:* rmw"                # GPS USB tipo ttyACM (u-blox)
+      - "c 188:* rmw"                # GPS USB tipo ttyUSB (adaptador serial)

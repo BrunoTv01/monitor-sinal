@@ -273,6 +273,7 @@ class ISDBTSimSource:
         self._gain = 20.0 if gain is None else gain
         self.cn_db = cn_db
         self.cfo = cfo_hz
+        self.loss_db = 0.0                       # perda extra (simula o trajeto)
         self.rng = np.random.default_rng(seed)
         self.fs2 = 2 * FS_FULL
         fr = Fraction(int(round(rate)) * 63, 1024_000_000).limit_denominator(5000)
@@ -333,7 +334,7 @@ class ISDBTSimSource:
         sig = np.sqrt(n0 * self.fs2 / 2)
         x = x + sig * (self.rng.standard_normal(m) + 1j * self.rng.standard_normal(m))
         y = resample_poly(x, self.up, self.down)[:n]
-        y = y * 10 ** ((self._gain - 20) / 20) * 10 ** (-22 / 20)
+        y = y * 10 ** ((self._gain - 20 - self.loss_db) / 20) * 10 ** (-22 / 20)
         y = np.clip(y.real, -1, 1) + 1j * np.clip(y.imag, -1, 1)
         q = 1 / 512                                       # ADC efetivo ~10 bits após decimação
         y = np.round(y.real / q) * q + 1j * np.round(y.imag / q) * q

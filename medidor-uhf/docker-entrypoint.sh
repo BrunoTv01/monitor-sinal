@@ -10,10 +10,7 @@ else
   ARGS="$ARGS --canal ${CANAL:-30}"
 fi
 
-if [ -n "$LOG" ]; then
-  mkdir -p "$(dirname "$LOG")"
-  ARGS="$ARGS --log $LOG"
-fi
+ARGS="$ARGS --dados ${DADOS:-/dados} --gps ${GPS:-auto}"
 
 case "$SIMULACAO" in
   1|true|sim|SIM|yes) ARGS="$ARGS --sim --sim-cn ${SIM_CN:-26}" ;;
