@@ -43,7 +43,7 @@
   #mapFallback { display:none; width:100%; height:440px; border:1px solid var(--line); border-radius:6px; }
   canvas#chart { width:100%; height:260px; display:block; }
   table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:13px; }
-  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; }
+  th, td { padding:6px 8px; white-space:nowrap; border-bottom:1px solid var(--line); text-align:right; }
   th:first-child, td:first-child { text-align:left; } th { color:var(--muted); font-weight:600; background:#f6f8fa; }
   .tag { display:inline-block; padding:1px 7px; border-radius:9px; color:#fff; font-size:11px; font-weight:600; }
   .empty { color:var(--muted); padding:40px; text-align:center; }
@@ -110,12 +110,14 @@ async function abrir(id, push = true) {
 
 function kpi(k, v, u, s) { return `<div class="kpi"><div class="k">${k}</div><div class="v">${v}<small style="font-size:13px;color:var(--muted)"> ${u}</small></div><div class="s">${s || ''}</div></div>`; }
 
+let REP = null, canalSel = 0;
+
 function render(d) {
-  const m = d.meta, R = d.resumo, comGps = R.pontos_gps > 1;
-  const n = R.nivel_dbm || {}, u = R.nivel_dbuv || {}, c = R.cn_db || {}, e = R.mer_db || {};
-  const classes = ['BOM', 'MEDIO', 'LIMITROFE', 'SEM SINAL'];
-  const qual = ['OTIMO', 'BOM', 'NO LIMITE', 'FALHA'];
-  const fq = m.freq_hz ? (m.freq_hz / 1e6).toFixed(3).replace('.', ',') + ' MHz' : '';
+  REP = d; canalSel = 0;
+  const m = d.meta, G = d.geral;
+  const fq = c => (473 + 6 * (c - 14) + 1 / 7).toFixed(3).replace('.', ',');
+  const nomeC = c => (c.nome ? c.nome + ' — ' : '') + 'canal ' + c.canal.replace('C', '');
+  const lista = (m.emissoras || [{ canal: m.canal, nome: '' }]).map(e => (e.nome ? e.nome + ' ' : '') + `(canal ${e.canal})`).join(', ');
   $('rep').innerHTML = `
   <div class="card">
     <div class="title">
@@ -125,30 +127,62 @@ function render(d) {
         <a class="btn" href="/api/kml?id=${encodeURIComponent(m.id)}">⬇ KML (Google Earth)</a>
         <button class="btn" onclick="window.print()">🖨 Imprimir / PDF</button>
       </span>
-      <div class="sub">Canal ${m.canal ?? '-'} (${fq}) · ${dt(m.inicio)} até ${m.fim ? dt(m.fim) : '<span class="rec">em andamento</span>'}
-        ${m.obs ? ' · ' + esc(m.obs) : ''}</div>
+      <div class="sub">${dt(m.inicio)} até ${m.fim ? dt(m.fim) : '<span class="rec">em andamento</span>'}${m.obs ? ' · ' + esc(m.obs) : ''}<br>
+        Emissoras: ${esc(lista)}</div>
+    </div>
+    <div class="kpis" style="margin-top:12px">
+      ${kpi('Distância', fmt(G.distancia_km, 2), 'km', G.pontos_gps > 1 ? 'com GPS' : 'sem coordenadas GPS')}
+      ${kpi('Duração', dur(G.duracao_s), '', '')}
+      ${kpi('Medições', G.pontos, '', d.canais.length + ' emissora(s)')}
     </div>
   </div>
   <div class="card">
-    <h2>Resumo</h2>
+    <h2>Comparativo das emissoras</h2>
+    <div style="overflow-x:auto"><table>
+      <thead><tr><th>Emissora</th><th>Medições</th><th>Nível médio dBm</th><th>mín / máx</th><th>dBµV médio</th><th>C/N médio</th><th>MER médio</th><th>Modulação</th><th style="min-width:160px">Classes de sinal</th><th>Serviço OK*</th></tr></thead>
+      <tbody>${d.canais.map((c, i) => { const R = c.resumo, n = R.nivel_dbm || {};
+        const ok = (R.qualidade.OTIMO.pct + R.qualidade.BOM.pct);
+        return `<tr style="cursor:pointer" onclick="selCanal(${i})"><td><b>${esc(nomeC(c))}</b></td><td>${R.pontos}</td><td>${fmt(n.media)}</td>
+          <td>${fmt(n.min)} / ${fmt(n.max)}</td><td>${fmt((R.nivel_dbuv || {}).media)}</td><td>${fmt((R.cn_db || {}).media)}</td><td>${fmt((R.mer_db || {}).media)}</td>
+          <td>${esc(R.modulacao)}</td><td><div class="bar" style="height:14px;margin:0">${['BOM', 'MEDIO', 'LIMITROFE', 'SEM SINAL'].map(k => R.classes[k].pct > 0 ? `<div style="width:${R.classes[k].pct}%;background:${COR[k]}" title="${NOME[k]}: ${fmt(R.classes[k].pct)}%"></div>` : '').join('')}</div></td>
+          <td><b style="color:${ok >= 95 ? 'var(--bom)' : ok >= 80 ? 'var(--medio)' : 'var(--sem)'}">${fmt(ok)}%</b></td></tr>`; }).join('')}</tbody>
+    </table></div>
+    <div style="color:var(--muted);font-size:12px;margin-top:6px">* medições com qualidade Ótima ou Boa (margem do MER ≥ 3 dB sobre a modulação detectada). Clique numa emissora para ver o detalhe.</div>
+  </div>
+  <div class="card noprint" style="padding:10px 16px"><div id="abas" style="display:flex;gap:8px;flex-wrap:wrap">
+    ${d.canais.map((c, i) => `<button class="btn aba" data-i="${i}" onclick="selCanal(${i})">${esc(nomeC(c))}</button>`).join('')}</div></div>
+  <div id="det"></div>`;
+  renderCanal(0);
+}
+
+function selCanal(i) { canalSel = i; renderCanal(i); document.getElementById('det').scrollIntoView({ behavior: 'smooth' }); }
+
+function renderCanal(i) {
+  const c = REP.canais[i]; if (!c) { $('det').innerHTML = '<div class="card empty">Trajeto sem medições.</div>'; return; }
+  document.querySelectorAll('.aba').forEach(b => { const s = +b.dataset.i === i; b.style.borderColor = s ? 'var(--accent)' : ''; b.style.color = s ? 'var(--accent)' : ''; b.style.fontWeight = s ? 600 : 400; });
+  const R = c.resumo, pts = REP.pontos.filter(p => p.canal === c.canal), comGps = pts.filter(p => p.lat != null).length > 1;
+  const n = R.nivel_dbm || {}, u = R.nivel_dbuv || {}, cn = R.cn_db || {}, e = R.mer_db || {};
+  const classes = ['BOM', 'MEDIO', 'LIMITROFE', 'SEM SINAL'], qual = ['OTIMO', 'BOM', 'NO LIMITE', 'FALHA'];
+  const titulo = (c.nome ? c.nome + ' — ' : '') + 'canal ' + c.canal.replace('C', '');
+  $('det').innerHTML = `
+  <div class="card">
+    <h2 style="font-size:16px;color:var(--text);text-transform:none;letter-spacing:0">${esc(titulo)} <span style="color:var(--muted);font-weight:400">· ${esc(R.modulacao)} · ${R.pontos} medições</span></h2>
     <div class="kpis">
-      ${kpi('Distância', fmt(R.distancia_km, 2), 'km', comGps ? R.pontos_gps + ' pontos com GPS' : 'sem coordenadas GPS')}
-      ${kpi('Duração', dur(R.duracao_s), '', R.pontos + ' medições')}
       ${kpi('Nível médio', fmt(n.media), 'dBm', `mín ${fmt(n.min)} · máx ${fmt(n.max)}`)}
       ${kpi('Nível médio', fmt(u.media), 'dBµV', `mín ${fmt(u.min)} · máx ${fmt(u.max)}`)}
-      ${kpi('C/N médio', fmt(c.media), 'dB', `mín ${fmt(c.min)} · máx ${fmt(c.max)}`)}
+      ${kpi('C/N médio', fmt(cn.media), 'dB', `mín ${fmt(cn.min)} · máx ${fmt(cn.max)}`)}
       ${kpi('MER médio', fmt(e.media), 'dB', `mín ${fmt(e.min)} · máx ${fmt(e.max)}`)}
     </div>
     <h2 style="margin-top:18px">Nível de sinal (classes do medidor de campo)</h2>
-    <div class="bar">${classes.map(k => R.classes[k].pct > 0 ? `<div style="width:${R.classes[k].pct}%;background:${COR[k]}" title="${NOME[k]}: ${R.classes[k].n}">${R.classes[k].pct >= 7 ? fmt(R.classes[k].pct, 0) + '%' : ''}</div>` : '').join('')}</div>
+    <div class="bar">${classes.map(k => R.classes[k].pct > 0 ? `<div style="width:${R.classes[k].pct}%;background:${COR[k]}">${R.classes[k].pct >= 7 ? fmt(R.classes[k].pct, 0) + '%' : ''}</div>` : '').join('')}</div>
     <div class="legend">${classes.map(k => `<span><i style="background:${COR[k]}"></i>${NOME[k]}: <b>${fmt(R.classes[k].pct)}%</b> (${R.classes[k].n})</span>`).join('')}</div>
-    <div class="s" style="color:var(--muted);font-size:12px;margin-top:4px">Bom ≥ −58,8 dBm · Médio ≥ −68,8 · Limítrofe ≥ −76,8 · abaixo: Sem sinal</div>
-    <h2 style="margin-top:18px">Qualidade do serviço (MER vs ${esc(d.modulacao)}, detectada no sinal)</h2>
+    <div style="color:var(--muted);font-size:12px;margin-top:4px">Bom ≥ −58,8 dBm · Médio ≥ −68,8 · Limítrofe ≥ −76,8 · abaixo: Sem sinal</div>
+    <h2 style="margin-top:18px">Qualidade do serviço (MER vs ${esc(R.modulacao)}, detectada no sinal)</h2>
     <div class="bar">${qual.map(k => R.qualidade[k].pct > 0 ? `<div style="width:${R.qualidade[k].pct}%;background:${QCOR[k]}">${R.qualidade[k].pct >= 7 ? fmt(R.qualidade[k].pct, 0) + '%' : ''}</div>` : '').join('')}</div>
     <div class="legend">${qual.map(k => `<span><i style="background:${QCOR[k]}"></i>${k === 'OTIMO' ? 'Ótimo' : k === 'NO LIMITE' ? 'No limite' : k[0] + k.slice(1).toLowerCase()}: <b>${fmt(R.qualidade[k].pct)}%</b></span>`).join('')}</div>
   </div>
   <div class="card">
-    <h2>Mapa do trajeto</h2>
+    <h2>Mapa — ${esc(titulo)}</h2>
     ${comGps ? `<div id="map"></div><canvas id="mapFallback"></canvas>
       <div class="legend" style="margin-top:8px">${classes.map(k => `<span><i style="background:${COR[k]}"></i>${NOME[k]}</span>`).join('')}</div>`
       : '<div class="empty">Este trajeto não tem coordenadas (GPS não conectado). Conecte um GPS USB ou defina um ponto fixo no painel.</div>'}
@@ -159,15 +193,15 @@ function render(d) {
     <div class="legend" style="margin-top:6px"><span><i style="background:#0969da"></i>Nível (dBm)</span><span><i style="background:#8250df"></i>MER (dB)</span><span style="color:var(--muted)">linhas: limites Bom / Médio / Limítrofe</span></div>
   </div>
   <div class="card">
-    <h2>15 piores pontos (menor nível)</h2>
+    <h2>15 piores pontos (menor nível) — ${esc(titulo)}</h2>
     <table><thead><tr><th>Data / hora</th><th>Latitude</th><th>Longitude</th><th>Nível dBm</th><th>dBµV</th><th>C/N</th><th>MER</th><th>Sinal</th><th class="noprint">Mapa</th></tr></thead>
-    <tbody>${d.piores.map(p => `<tr><td>${p.data} ${p.hora}</td><td>${esc(p.lat_gm) || '--'}</td><td>${esc(p.lon_gm) || '--'}</td>
+    <tbody>${c.piores.map(p => `<tr><td>${p.data} ${p.hora}</td><td>${esc(p.lat_gm) || '--'}</td><td>${esc(p.lon_gm) || '--'}</td>
       <td>${fmt(p.nivel, 2)}</td><td>${fmt(p.dbuv)}</td><td>${fmt(p.cn)}</td><td>${fmt(p.mer)}</td>
       <td><span class="tag" style="background:${COR[p.sinal] || '#6e7781'}">${NOME[p.sinal] || esc(p.sinal)}</span></td>
       <td class="noprint">${p.lat != null ? `<a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank">ver</a>` : ''}</td></tr>`).join('')}</tbody></table>
   </div>`;
-  desenharGrafico(d.pontos, comGps);
-  if (comGps) desenharMapa(d.pontos);
+  desenharGrafico(pts, comGps);
+  if (comGps) desenharMapa(pts);
 }
 
 function desenharMapa(P) {

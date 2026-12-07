@@ -122,15 +122,67 @@ class RtlSdrSource:
 # --------------------------------------------------------------------------
 # Laço de coleta
 # --------------------------------------------------------------------------
+MAX_EMISSORAS = 8
+
+
+def _emissora_label(e):
+    return f"{e['nome']} (canal {e['canal']})" if e.get("nome") else f"canal {e['canal']}"
+
+
+class SimMulti:
+    """Demonstração com várias emissoras: o sinal simulado é reposicionado no
+    canal que estiver sintonizado, com nível e C/N diferentes por emissora."""
+
+    def __init__(self, canais, rate, gain, cn):
+        self.base = isdbt.ISDBTSimSource(isdbt.channel_to_freq(canais[0]), rate, gain, cn_db=cn)
+        self.name = self.base.name
+        self.cn = cn
+        self.canais = list(canais)
+        self.rota_db = 0.0
+
+    def _perfil(self, ch):
+        h = (ch * 7919) % 97
+        return (h % 13) - 9, self.cn + 2 - (h % 7)      # perda extra (dB), C/N
+
+    def set_freq(self, f):
+        self.base.set_freq(f)
+        ch = int(round((f - 1e6 / 7 - 473e6) / 6e6)) + 14
+        if ch in self.canais and abs(isdbt.channel_to_freq(ch) - f) <= 3.6e6:
+            perda, cn = self._perfil(ch)
+            self.base.ch_freq = isdbt.channel_to_freq(ch)
+            self.base.loss_db = float(np.clip(perda + self.rota_db, -10, 30))
+            self.base.cn_db = float(np.clip(cn + 4 - 0.9 * max(self.rota_db + perda, -6), 4, 34))
+        else:
+            self.base.ch_freq = f + 50e6                 # canal sem emissora: só ruído
+
+    def set_gain(self, g):
+        self.base.set_gain(g)
+
+    @property
+    def gain(self):
+        return self.base.gain
+
+    def read(self, n):
+        return self.base.read(n)
+
+    def close(self):
+        pass
+
+
 class Monitor:
-    def __init__(self, freq, rate, gain, cal, ppm=0, device=0, pasta_dados=None,
+    def __init__(self, canais_txt, rate, gain, cal, ppm=0, device=0, pasta_dados=None,
                  sim=False, sim_cn=26.0, gps=None):
-        self.freq, self.rate, self.gain_cfg, self.cal = freq, rate, gain, cal
+        self.rate, self.gain_cfg, self.cal = rate, gain, cal
         self.ppm, self.device, self.sim, self.sim_cn = ppm, device, sim, sim_cn
         self.gps = gps
-        self.tmcc = None                 # camadas detectadas no sinal (TMCC)
-        self.tmcc_t = 0.0                # quando tentar ler o TMCC de novo
         self.reg = registro.Registro(pasta_dados) if pasta_dados else None
+        self.cfg_path = os.path.join(pasta_dados, "config.json") if pasta_dados else None
+        self.events = collections.deque(maxlen=80)
+        self.emissoras = self._carregar_emissoras(canais_txt)
+        self.foco = self.emissoras[0]["canal"]
+        self.idx = 0
+        self.ch = {}                     # estado por canal: medição, histórico, TMCC
+        self.medindo = None
         if self.gps:
             self.gps.definir_sim(sim)
         self.src = None
@@ -139,15 +191,68 @@ class Monitor:
         self.lock = threading.Lock()
         self.pending = {}
         self.state = {}
-        self.history = []
-        self.events = collections.deque(maxlen=80)
         self.started = time.time()
         self.collect_since = None
         self.n_meas = 0
         self.n_meas_total = 0
         self.last_meas = None
         self.running = True
-        self.event("Sistema iniciado" + (" em modo demonstração" if sim else ""))
+        self.event("Sistema iniciado" + (" em modo demonstração" if sim else "") + " — emissoras: "
+                   + ", ".join(_emissora_label(e) for e in self.emissoras))
+
+    # ---- emissoras ------------------------------------------------------------
+    @staticmethod
+    def validar_emissoras(lista):
+        out, vistos = [], set()
+        for e in lista:
+            c = int(e["canal"] if isinstance(e, dict) else e)
+            nome = (e.get("nome", "") if isinstance(e, dict) else "").strip()[:40]
+            if not 14 <= c <= 69:
+                raise ValueError(f"canal {c} fora da faixa UHF (14–69)")
+            if c in vistos:
+                raise ValueError(f"canal {c} repetido")
+            vistos.add(c)
+            out.append({"canal": c, "nome": nome})
+        if not 1 <= len(out) <= MAX_EMISSORAS:
+            raise ValueError(f"informe de 1 a {MAX_EMISSORAS} emissoras")
+        return out
+
+    def _carregar_emissoras(self, canais_txt):
+        padrao = self.validar_emissoras([c for c in str(canais_txt).replace(";", ",").split(",") if c.strip()])
+        if self.cfg_path and os.path.exists(self.cfg_path):
+            try:
+                with open(self.cfg_path, encoding="utf-8") as f:
+                    cfg = json.load(f)
+                # vale o que foi salvo no painel, a não ser que a instalação tenha mudado os canais
+                if cfg.get("origem") == canais_txt:
+                    return self.validar_emissoras(cfg["emissoras"])
+            except Exception:
+                pass
+        self._salvar_emissoras(padrao, canais_txt)
+        return padrao
+
+    def _salvar_emissoras(self, lista, origem=None):
+        if not self.cfg_path:
+            return
+        cfg = {}
+        if os.path.exists(self.cfg_path):
+            try:
+                with open(self.cfg_path, encoding="utf-8") as f:
+                    cfg = json.load(f)
+            except Exception:
+                cfg = {}
+        cfg["emissoras"] = lista
+        if origem is not None:
+            cfg["origem"] = origem
+        os.makedirs(os.path.dirname(self.cfg_path), exist_ok=True)
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=1)
+
+    def _ch(self, canal):
+        if canal not in self.ch:
+            self.ch[canal] = {"tmcc": None, "tmcc_t": 0.0, "aviso_tmcc": False, "history": [],
+                              "metrics": None, "spectrum": None, "constellation": [], "t": None}
+        return self.ch[canal]
 
     # ---- eventos e configuração ------------------------------------------
     def event(self, msg, level="info"):
@@ -166,20 +271,25 @@ class Monitor:
         if "sim" in p and bool(p["sim"]) != self.sim:
             self.sim = bool(p["sim"])
             self._close_source()
-            self.history.clear()
-            self.state.pop("metrics", None)
+            self.ch.clear()
             if self.gps:
                 self.gps.definir_sim(self.sim)
             self.event("Modo demonstração ligado" if self.sim else "Modo demonstração desligado — usando o receptor")
             self.status = SIMULACAO if self.sim else AGUARDANDO
-        if "freq" in p:
-            self.freq = p["freq"]
-            self.history.clear()
-            self.tmcc, self.tmcc_t = None, 0.0
-            ch = isdbt.freq_to_channel(self.freq)
-            self.event(f"Sintonia alterada para {'canal ' + str(ch) if ch else ''} {self.freq/1e6:.3f} MHz")
-            if self.src:
-                self.src.set_freq(self.freq)
+        if "emissoras" in p:
+            novas = p["emissoras"]
+            antigas = {e["canal"] for e in self.emissoras}
+            for c in antigas - {e["canal"] for e in novas}:
+                self.ch.pop(c, None)
+            self.emissoras, self.idx = novas, 0
+            if self.foco not in {e["canal"] for e in novas}:
+                self.foco = novas[0]["canal"]
+            if isinstance(self.src, SimMulti):
+                self.src.canais = [e["canal"] for e in novas]
+            self._salvar_emissoras(novas)
+            self.event("Emissoras: " + ", ".join(_emissora_label(e) for e in novas), "ok")
+        if "foco" in p and p["foco"] in {e["canal"] for e in self.emissoras}:
+            self.foco = p["foco"]
         if "gain" in p:
             self.gain_cfg = p["gain"]
             self.event(f"Ganho alterado para {'auto' if p['gain'] is None else p['gain']} dB")
@@ -192,11 +302,11 @@ class Monitor:
             acao, nome = p["trajeto"]
             try:
                 if acao == "iniciar":
-                    t = self.reg.iniciar(nome, self.freq)
+                    t = self.reg.iniciar(nome, self.emissoras)
                     self.event(f"Trajeto iniciado: {t['nome']}", "ok")
                 else:
                     t = self.reg.encerrar()
-                    self.event(f"Trajeto encerrado: {t['nome']} — {t['pontos']} pontos, "
+                    self.event(f"Trajeto encerrado: {t['nome']} — {t['pontos']} medições, "
                                f"{t['distancia_m']/1000:.2f} km", "ok")
             except ValueError as e:
                 self.event(str(e), "aviso")
@@ -205,23 +315,27 @@ class Monitor:
                 self.gps.usar_automatico()
             else:
                 self.gps.definir_manual(*p["gps_manual"])
-        if "cal_ref_dbm" in p and self.state.get("metrics"):
-            self.cal = p["cal_ref_dbm"] - self.state["metrics"]["power_dbfs"]
-            self.event(f"Calibrado com referência {p['cal_ref_dbm']} dBm → offset {self.cal:.2f} dB")
+        if "cal_ref_dbm" in p:
+            m = self._ch(self.foco)["metrics"]
+            if m:
+                self.cal = p["cal_ref_dbm"] - m["power_dbfs"]
+                self.event(f"Calibrado com referência {p['cal_ref_dbm']} dBm no canal {self.foco} "
+                           f"→ offset {self.cal:.2f} dB")
 
     # ---- receptor ----------------------------------------------------------
     def _close_source(self):
-        self.tmcc, self.tmcc_t = None, 0.0
+        for st in self.ch.values():
+            st["tmcc"], st["tmcc_t"] = None, 0.0
         if self.src is not None:
             self.src.close()
         self.src = None
         self.collect_since = None
 
     def _open_source(self):
+        f0 = isdbt.channel_to_freq(self.emissoras[0]["canal"])
         if self.sim:
-            src = isdbt.ISDBTSimSource(self.freq, self.rate, self.gain_cfg, cn_db=self.sim_cn)
             self.status = SIMULACAO
-            return src
+            return SimMulti([e["canal"] for e in self.emissoras], self.rate, self.gain_cfg, self.sim_cn)
         devs = rtl_devices()
         if devs is None:
             if self.status != ERRO_DRIVER:
@@ -235,7 +349,7 @@ class Monitor:
             return None
         self.status = CONECTANDO
         try:
-            src = RtlSdrSource(self.freq, self.rate, self.gain_cfg, self.device, self.ppm)
+            src = RtlSdrSource(f0, self.rate, self.gain_cfg, self.device, self.ppm)
         except Exception as e:
             msg = str(e) or e.__class__.__name__
             if self.status_msg != msg:
@@ -256,16 +370,21 @@ class Monitor:
             if self.src is None:
                 self.src = self._open_source()
                 if self.src is None:
-                    self._publish(None)
+                    self._publish(None, None)
                     time.sleep(2)
                     continue
                 self.collect_since = time.time()
                 self.n_meas = 0
+            em = self.emissoras[self.idx % len(self.emissoras)]
+            self.idx += 1
+            canal = em["canal"]
+            fc = isdbt.channel_to_freq(canal)
+            self.medindo = canal
             pos = self.gps.posicao() if self.gps else None
-            if self.sim and isinstance(self.src, isdbt.ISDBTSimSource):
+            if isinstance(self.src, SimMulti):
                 self._perda_simulada(pos)
             try:
-                r = isdbt.measure_channel(self.src, self.freq, self.rate, self.cal)
+                r = isdbt.measure_channel(self.src, fc, self.rate, self.cal)
             except Exception as e:
                 if self.sim:
                     self.event(f"Erro na simulação: {e}", "erro")
@@ -276,88 +395,113 @@ class Monitor:
                 time.sleep(2)
                 continue
             self.status = SIMULACAO if self.sim else COLETANDO
-            if r["mer"].get("locked") and time.time() >= self.tmcc_t:
-                self._ler_tmcc()
-            r["modulacao"] = self.modulacao()
+            st = self._ch(canal)
+            if r["mer"].get("locked") and time.time() >= st["tmcc_t"]:
+                self._ler_tmcc(em)
+            r["modulacao"] = self.modulacao(canal)
             self.n_meas += 1
             self.n_meas_total += 1
             self.last_meas = time.time()
             if self.reg:
                 try:
-                    self.reg.gravar(r, self.freq, pos, "simulacao" if self.sim else "receptor",
-                                    r["modulacao"]["nome"])
+                    self.reg.gravar(r, fc, pos, "simulacao" if self.sim else "receptor",
+                                    r["modulacao"]["nome"], em.get("nome", ""))
                 except Exception as e:
                     self.event(f"Erro ao gravar medição: {e}", "erro")
-            self._publish(r)
+            self._publish(canal, r)
 
-    def _ler_tmcc(self):
+    def _ler_tmcc(self, em):
         """Lê o TMCC (~0,5 s de sinal) para saber modulação/taxa de cada camada."""
+        st = self._ch(em["canal"])
         try:
             x = self.src.read(int(self.rate * 0.55) // 4096 * 4096)
             r = isdbt.decode_tmcc(x, self.rate)
         except Exception:
             r = None                     # se o receptor caiu, a próxima medição detecta
         if r:
-            novo = self.tmcc is None or self.tmcc["camadas"] != r["camadas"]
+            novo = st["tmcc"] is None or st["tmcc"]["camadas"] != r["camadas"]
             r["lido_em"] = time.time()
-            self.tmcc = r
-            self.tmcc_t = time.time() + 300                       # confere de novo a cada 5 min
+            st["tmcc"], st["tmcc_t"] = r, time.time() + 300      # confere de novo a cada 5 min
             if novo:
                 cams = " · ".join(f"{n}: {c['nome']} ({c['segmentos']} seg)" for n, c in r["camadas"].items() if c)
-                self.event(f"Modulação detectada no sinal — {cams}", "ok")
+                self.event(f"Modulação de {_emissora_label(em)} — {cams}", "ok")
         else:
-            self.tmcc_t = time.time() + 20                        # tenta de novo em 20 s
-            if self.tmcc is None and not getattr(self, "_aviso_tmcc", False):
-                self._aviso_tmcc = True
-                self.event("Ainda não foi possível ler a modulação no sinal (TMCC); usando 64QAM 3/4 até detectar", "aviso")
+            st["tmcc_t"] = time.time() + 20
+            if st["tmcc"] is None and not st["aviso_tmcc"]:
+                st["aviso_tmcc"] = True
+                self.event(f"Ainda não foi possível ler a modulação de {_emissora_label(em)}; "
+                           "usando 64QAM 3/4 até detectar", "aviso")
 
-    def modulacao(self):
-        if self.tmcc:
-            nome = self.tmcc["modulacao"]
-            cam = self.tmcc["camadas"][self.tmcc["principal"]]
+    def modulacao(self, canal):
+        t = self._ch(canal)["tmcc"]
+        if t:
+            nome = t["modulacao"]
+            cam = t["camadas"][t["principal"]]
             return {"nome": nome, "req": isdbt.CN_REQUIRED.get(nome, 20.1), "auto": True,
-                    "camada": self.tmcc["principal"], "segmentos": cam["segmentos"], "tipo": cam["modulacao"]}
+                    "camada": t["principal"], "segmentos": cam["segmentos"], "tipo": cam["modulacao"]}
         return {"nome": "64QAM 3/4", "req": 20.1, "auto": False, "camada": "B", "segmentos": None, "tipo": "64QAM"}
 
     def _perda_simulada(self, pos):
         """No modo demonstração, o nível cai com a distância de um transmissor fictício."""
         if not pos:
-            self.src.loss_db, self.src.cn_db = 0.0, self.sim_cn
+            self.src.rota_db = 0.0
             return
         d = max(gpsmod.distancia_m(-23.5566, -46.6544, pos["lat"], pos["lon"]), 50)
-        perda = 26 * np.log10(d / 250) - 8 + 3 * np.sin(time.time() / 7)
-        self.src.loss_db = float(np.clip(perda, -8, 24))
-        self.src.cn_db = float(np.clip(self.sim_cn + 6 - 0.9 * self.src.loss_db, 4, 34))
+        self.src.rota_db = float(np.clip(22 * np.log10(d / 250) - 10 + 3 * np.sin(time.time() / 7), -8, 22))
 
-    def _publish(self, r):
+    def _resumo(self, e):
+        st = self._ch(e["canal"])
+        m = st["metrics"]
+        md = self.modulacao(e["canal"])
+        out = {"canal": e["canal"], "nome": e.get("nome", ""), "freq_hz": isdbt.channel_to_freq(e["canal"]),
+               "t": st["t"], "modulacao": md["nome"], "mod_auto": md["auto"], "req": md["req"]}
+        if m:
+            mer = m["mer"] if m["mer"].get("locked") else None
+            mer_db = mer["mer_db"] if mer else None
+            margem = None if mer_db is None else round(mer_db - md["req"], 1)
+            out.update({"dbm": m["power_dbm"], "dbuv": m["level_dbuv_75"], "cn": m["cn_db"], "mer": mer_db,
+                        "ber": (m["ber"] or {}).get(md["tipo"]), "margem": margem,
+                        "qualidade": registro.qualidade(margem), "sinal": registro.classe_nivel(m["power_dbm"])})
+        return out
+
+    def _publish(self, canal, r):
         now = time.time()
         with self.lock:
-            st = dict(self.state)
-            st.update({
+            if r is not None:
+                st = self._ch(canal)
+                mer = r["mer"]
+                st["history"].append([round(now, 2), r["level_dbuv_75"], r["cn_db"], mer.get("mer_db")])
+                st["history"] = st["history"][-400:]
+                st["spectrum"] = {"f": r.pop("spectrum_f"), "p": r.pop("spectrum_dbm_hz")}
+                st["constellation"] = mer.pop("constellation", [])
+                st["metrics"], st["t"] = r, now
+            if self.foco not in {e["canal"] for e in self.emissoras}:
+                self.foco = self.emissoras[0]["canal"]
+            fs = self._ch(self.foco)
+            self.state = {
                 "timestamp": now,
                 "status": self.status,
                 "status_msg": self.status_msg,
                 "source": self.src.name if self.src else None,
-                "freq_hz": self.freq,
-                "channel": isdbt.freq_to_channel(self.freq),
+                "foco": self.foco,
+                "medindo": self.medindo if self.src else None,
+                "channel": self.foco,
+                "freq_hz": isdbt.channel_to_freq(self.foco),
                 "rate_hz": self.rate,
                 "gain_db": self.src.gain if self.src else self.gain_cfg,
                 "cal_db": round(self.cal, 2),
                 "cn_required": isdbt.CN_REQUIRED,
-                "tmcc": self.tmcc,
-                "modulacao": self.modulacao(),
+                "max_emissoras": MAX_EMISSORAS,
+                "emissoras": [self._resumo(e) for e in self.emissoras],
+                "metrics": fs["metrics"],
+                "spectrum": fs["spectrum"],
+                "constellation": fs["constellation"],
+                "history": list(fs["history"]),
+                "meas_timestamp": fs["t"],
+                "tmcc": fs["tmcc"],
+                "modulacao": self.modulacao(self.foco),
                 "error": None,
-            })
-            if r is not None:
-                mer = r["mer"]
-                self.history.append([round(now, 2), r["level_dbuv_75"], r["cn_db"], mer.get("mer_db")])
-                self.history = self.history[-600:]
-                st["spectrum"] = {"f": r.pop("spectrum_f"), "p": r.pop("spectrum_dbm_hz")}
-                st["constellation"] = mer.pop("constellation", [])
-                st["metrics"] = r
-                st["meas_timestamp"] = now
-            st["history"] = list(self.history)
-            self.state = st
+            }
 
     def system_info(self):
         size = None
@@ -376,6 +520,7 @@ class Monitor:
             "medicoes_total": self.n_meas_total,
             "ultima_medicao": self.last_meas,
             "csv_bytes": size,
+            "emissoras": len(self.emissoras),
             "eventos": list(self.events)[:40],
             "gps": self.gps.info() if self.gps else None,
             "trajeto": self.reg.ativo() if self.reg else None,
@@ -472,16 +617,12 @@ def make_handler(mon):
                 n = int(self.headers.get("Content-Length", 0))
                 cfg = json.loads(self.rfile.read(n) or b"{}")
                 kw = {}
-                if cfg.get("canal") not in (None, ""):
-                    ch = int(cfg["canal"])
-                    if not 14 <= ch <= 69:
-                        raise ValueError("canal UHF deve estar entre 14 e 69")
-                    kw["freq"] = isdbt.channel_to_freq(ch)
-                elif cfg.get("freq_hz") not in (None, ""):
-                    f = float(cfg["freq_hz"])
-                    if not FMIN <= f <= FMAX:
-                        raise ValueError("frequência fora da faixa (300–1766 MHz)")
-                    kw["freq"] = f
+                if "emissoras" in cfg:
+                    kw["emissoras"] = Monitor.validar_emissoras(cfg["emissoras"])
+                elif cfg.get("canal") not in (None, ""):
+                    kw["emissoras"] = Monitor.validar_emissoras([cfg["canal"]])
+                if cfg.get("foco") not in (None, ""):
+                    kw["foco"] = int(cfg["foco"])
                 if "gain_db" in cfg:
                     g = cfg["gain_db"]
                     kw["gain"] = None if g in (None, "", "auto") else float(g)
@@ -512,8 +653,8 @@ def make_handler(mon):
 
 def main():
     p = argparse.ArgumentParser(description="Medidor de sinal UHF ISDB-Tb (C/N, MER, BER, dBm, dBµV)")
-    p.add_argument("--canal", type=int, help="canal UHF brasileiro (14–69)")
-    p.add_argument("--freq", type=float, help="frequência central em Hz (alternativa ao --canal)")
+    p.add_argument("--canais", help="até 8 canais UHF separados por vírgula, ex.: 24,38,39,42")
+    p.add_argument("--canal", type=int, help="um único canal UHF (14–69)")
     p.add_argument("--rate", type=float, default=3.2e6, help="taxa de amostragem (padrão 3.2e6; use 2.4e6 se perder amostras)")
     p.add_argument("--gain", default="20", help="ganho fixo em dB (padrão 20). 'auto' invalida a calibração")
     p.add_argument("--cal", type=float, default=-40.0, help="offset dBFS→dBm (ver README)")
@@ -528,9 +669,11 @@ def main():
     p.add_argument("--sim-cn", type=float, default=26.0, help="C/N do sinal simulado (dB)")
     a = p.parse_args()
 
-    freq = isdbt.channel_to_freq(a.canal) if a.canal else (a.freq or isdbt.channel_to_freq(30))
-    if not FMIN <= freq <= FMAX:
-        p.error("frequência fora da faixa 300–1766 MHz")
+    canais_txt = a.canais or (str(a.canal) if a.canal else "30")
+    try:
+        Monitor.validar_emissoras([c for c in canais_txt.replace(";", ",").split(",") if c.strip()])
+    except ValueError as e:
+        p.error(str(e))
     gain = None if str(a.gain).lower() == "auto" else float(a.gain)
 
     pasta = os.path.dirname(os.path.abspath(a.log)) if a.log else a.dados
@@ -538,12 +681,11 @@ def main():
     if a.gps.lower() not in ("nao", "não", "no", "off", "0"):
         gps = gpsmod.GPS(None if a.gps == "auto" else a.gps)
         threading.Thread(target=gps.run, daemon=True).start()
-    mon = Monitor(freq, a.rate, gain, a.cal, a.ppm, a.device, pasta, a.sim, a.sim_cn, gps)
+    mon = Monitor(canais_txt, a.rate, gain, a.cal, a.ppm, a.device, pasta, a.sim, a.sim_cn, gps)
     threading.Thread(target=mon.loop, daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(mon))
-    ch = isdbt.freq_to_channel(freq)
-    print(f"Canal {ch or '-'} | {freq/1e6:.6f} MHz | {a.rate/1e6:.2f} MS/s | "
-          f"{'demonstração' if a.sim else 'aguardando receptor RTL-SDR'}", flush=True)
+    print("Emissoras: " + ", ".join(_emissora_label(e) for e in mon.emissoras) + f" | {a.rate/1e6:.2f} MS/s | "
+          + ("demonstração" if a.sim else "aguardando receptor RTL-SDR"), flush=True)
     print(f"Painel: http://localhost:{a.port}   (Ctrl+C para sair)", flush=True)
     try:
         srv.serve_forever()

@@ -14,7 +14,21 @@ Coleta o sinal de uma antena UHF com um receptor RTL-SDR e mede, a cada ~0,6 s:
 
 O painel também mostra espectro do canal, constelação, histórico e uma **margem de qualidade** (MER − C/N mínimo da modulação, tabela ARIB STD-B31 / ABNT NBR 15601).
 
-A **modulação e a taxa de código de cada camada são lidas automaticamente do próprio sinal** (portadoras TMCC da emissora) — não é preciso escolher nada. A camada com mais segmentos (normalmente B, 64QAM) é usada na margem, no BER e no CSV; a leitura é refeita a cada 5 minutos e ao trocar de canal.
+## Até 8 emissoras
+
+O medidor coleta **até 8 emissoras** com um único receptor: sintoniza cada canal da lista, mede
+(nível, C/N, MER, BER, modulação) e passa para o próximo — cerca de 0,7 s por emissora
+(uma volta completa com 8 emissoras leva ~6 s). Cada linha do CSV traz o canal (`CH`) e o nome da emissora.
+
+- **Pelo painel**: *Emissoras → ⚙ configurar emissoras* — escolha o canal e digite o nome (ex.: Globo, SBT).
+  Clique numa emissora da tabela para ver espectro, constelação e histórico dela.
+- **Na instalação**: `--canais 24,38,39,42`
+- **Depois**: `medidor-uhf canais 24,38,39,42`
+
+A lista salva pelo painel é mantida ao reiniciar; se os canais forem trocados pela instalação ou pelo
+`medidor-uhf canais`, vale a nova lista.
+
+A **modulação e a taxa de código de cada camada são lidas automaticamente do próprio sinal** (portadoras TMCC da emissora) — não é preciso escolher nada. A camada com mais segmentos (normalmente B, 64QAM) é usada na margem, no BER e no CSV; a leitura é refeita a cada 5 minutos, separadamente para cada emissora.
 
 ![Painel do medidor](painel.png)
 
@@ -86,15 +100,15 @@ O arquivo `instalar_medidor_uhf.sh` contém o projeto inteiro. Ele instala o Doc
 libera o receptor do driver de TV do Linux, instala em `/opt/medidor-uhf`, sobe o medidor e mostra o endereço do painel:
 
 ```bash
-sudo bash instalar_medidor_uhf.sh --canal 30
+sudo bash instalar_medidor_uhf.sh --canais 24,38,39,42
 ```
 
-Opções: `--canal N`, `--freq HZ`, `--ganho DB`, `--cal DB`, `--ppm N`, `--porta N` (padrão 8081), `--taxa S/s` (use `2.4e6` em máquina virtual), `--sim` (teste sem receptor).
+Opções: `--canais LISTA` (até 8, ex.: `24,38,39,42`), `--ganho DB`, `--cal DB`, `--ppm N`, `--porta N` (padrão 8081), `--taxa S/s` (use `2.4e6` em máquina virtual), `--sim` (teste sem receptor).
 
 Depois de instalado, administre com o comando `medidor-uhf`:
 
 ```bash
-medidor-uhf canal 25     # trocar de canal
+medidor-uhf canais 24,38  # trocar as emissoras medidas
 medidor-uhf painel       # endereço do painel
 medidor-uhf status       # estado e log
 medidor-uhf parar | iniciar | desinstalar
@@ -105,7 +119,7 @@ Para baixar direto do GitHub (repositório privado: use um token com acesso de l
 ```bash
 curl -fsSL -H "Authorization: token SEU_TOKEN" \
   https://raw.githubusercontent.com/BrunoTv01/monitor-sinal/main/medidor-uhf/instalar_medidor_uhf.sh \
-  | sudo bash -s -- --canal 30
+  | sudo bash -s -- --canais 24,38,39,42
 ```
 
 O painel usa a porta **8081** para não conflitar com o Monitor de Sinal (porta 8080) quando os dois rodam na mesma máquina.
@@ -123,15 +137,14 @@ O primeiro `up` compila a imagem (alguns minutos); depois sobe em segundos e rei
 
 Trocar configuração no mesmo comando:
 ```bash
-CANAL=25 GANHO=15 docker compose up -d        # outro canal/ganho
+CANAIS=24,38,39 GANHO=15 docker compose up -d   # outras emissoras/ganho
 SIMULACAO=1 docker compose up -d              # testar sem receptor
 ```
 Ou copie `.env.exemplo` para `.env`, edite e rode `docker compose up -d`.
 
 | Variável | Padrão | Função |
 |---|---|---|
-| `CANAL` | 30 | canal UHF (14–51) |
-| `FREQ` | — | frequência em Hz (substitui CANAL) |
+| `CANAIS` | 30 | até 8 canais UHF (14–51), separados por vírgula |
 | `GANHO` | 20 | ganho fixo em dB |
 | `CAL` | -40 | calibração dBFS→dBm |
 | `TAXA` | 3.2e6 | taxa de amostragem (2.4e6 se perder amostras) |
@@ -158,10 +171,10 @@ Driver RTL-SDR: Linux `sudo apt install rtl-sdr librtlsdr-dev` (e `blacklist dvb
 ```bash
 python3 uhf_monitor.py --sim                  # teste sem hardware (sinal ISDB-T simulado)
 python3 uhf_monitor.py --sim --sim-cn 18      # simular sinal ruim
-python3 uhf_monitor.py --canal 30 --gain 20   # RTL-SDR no canal 30 (569,143 MHz)
-python3 uhf_monitor.py --canal 30 --cal -41.3 --log medicoes.csv
+python3 uhf_monitor.py --canais 24,38,39 --gain 20   # RTL-SDR, 3 emissoras
+python3 uhf_monitor.py --canal 30 --cal -41.3 --dados ./dados
 ```
-Abra **http://localhost:8080**. Opções: `--canal`, `--freq`, `--rate` (padrão 3,2 MS/s; use 2.4e6 se o USB perder amostras), `--gain`, `--cal`, `--ppm`, `--log`, `--sim`, `--sim-cn`.
+Abra **http://localhost:8080**. Opções: `--canais`, `--canal`, `--rate` (padrão 3,2 MS/s; use 2.4e6 se o USB perder amostras), `--gain`, `--cal`, `--ppm`, `--dados`, `--gps`, `--sim`, `--sim-cn`.
 
 ## Calibração do nível (obrigatória para dBm/dBµV reais)
 1. Use **ganho fixo** (nunca `auto`).
@@ -186,4 +199,4 @@ Recomenda-se **margem de 3–6 dB** acima do mínimo. Nível típico bom em toma
 - `GET /api/csv` → CSV do dia mais recente.
 - `GET /api/trajetos` · `GET /api/trajeto?id=…` · `GET /api/kml?id=…` · `GET /api/arquivo?tipo=dia|trajeto&nome=…`
 - `POST /api/config` com `{"trajeto": "iniciar", "nome": "…"}`, `{"trajeto": "encerrar"}`, `{"gps_manual": [-23.55, -46.63]}` ou `{"gps_manual": "auto"}`.
-- `POST /api/config` → `{"canal": 30}` ou `{"freq_hz": 569142857}`, `{"gain_db": 20}`, `{"cal_db": -40}`, `{"cal_ref_dbm": -50}`, `{"simulacao": true}`.
+- `POST /api/config` → `{"emissoras": [{"canal": 24, "nome": "Globo"}, …]}`, `{"foco": 24}`, `{"gain_db": 20}`, `{"cal_db": -40}`, `{"cal_ref_dbm": -50}`, `{"simulacao": true}`.

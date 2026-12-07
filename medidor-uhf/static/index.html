@@ -57,6 +57,16 @@
   #events li { padding:5px 0; border-bottom:1px solid var(--line); display:flex; gap:8px; }
   #events .t { color:var(--muted); font-variant-numeric:tabular-nums; flex:none; }
   #events .ok { color:#3fb950; } #events .erro { color:#f85149; } #events .aviso { color:#d29922; }
+  #emTab { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  #emTab th { color:var(--muted); font-weight:600; font-size:12px; letter-spacing:.02em; text-align:right; padding:6px 8px; border-bottom:1px solid var(--line); }
+  #emTab td { text-align:right; padding:8px; border-bottom:1px solid var(--line); }
+  #emTab th:first-child, #emTab td:first-child { text-align:left; }
+  #emTab tbody tr { cursor:pointer; } #emTab tbody tr:hover { background:#1c2330; }
+  #emTab tr.foco { background:#1f2a3a; box-shadow:inset 3px 0 0 #58a6ff; }
+  #emTab .nome { font-weight:600; } #emTab .sub { color:var(--muted); font-size:12px; }
+  .lendo { display:inline-block; width:8px; height:8px; border-radius:50%; background:#58a6ff; margin-left:6px; animation:pulse 1s infinite; }
+  .emRow { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+  .emRow select { width:230px; } .emRow input { flex:1; }
   a.btn { text-decoration:none; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
 </style>
 </head>
@@ -65,8 +75,6 @@
   <h1>📡 Medidor UHF · TV Digital ISDB-Tb</h1>
   <span class="pill" id="pill"><span class="dot"></span><span id="stat">conectando…</span></span>
   <div class="controls">
-    <label>Canal</label><select id="chSel"></select>
-    <label>ou MHz</label><input id="fIn" type="number" step="0.000001" placeholder="manual">
     <label>Ganho dB</label><input id="gIn" style="width:60px">
     <button id="apply">Aplicar</button>
     <button id="demo" class="sec">Modo demonstração</button>
@@ -83,7 +91,21 @@
       <p id="bText">O sistema está pronto. Conecte o receptor na porta USB — a coleta começa sozinha.</p></div>
     <button id="bDemo" class="sec">Ver demonstração</button></div>
 
+  <div class="panel" style="margin-bottom:16px">
+    <h2>Emissoras <span class="muted" style="text-transform:none;font-weight:400">
+      clique numa linha para ver os detalhes · <a href="#" id="cfgToggle" style="color:#58a6ff;text-decoration:none">⚙ configurar emissoras</a></span></h2>
+    <div style="overflow-x:auto"><table id="emTab"><thead><tr><th>Emissora</th><th>Nível dBm</th><th>dBµV</th><th>C/N</th><th>MER</th>
+      <th>BER</th><th>Modulação</th><th>Margem</th><th>Qualidade</th><th>Atualizado</th></tr></thead><tbody></tbody></table></div>
+    <div id="cfgBox" style="display:none;margin-top:12px;border-top:1px solid var(--line);padding-top:12px">
+      <div class="muted" style="margin-bottom:8px">Até 8 emissoras. O receptor mede uma de cada vez, em sequência (cerca de 0,7 s por emissora).</div>
+      <div id="emLista"></div>
+      <div class="row"><button id="emAdd" class="sec">+ Adicionar emissora</button><span style="flex:1"></span>
+        <button id="emCancel" class="sec">Cancelar</button><button id="emSalvar">Salvar emissoras</button></div>
+    </div>
+  </div>
+
   <div id="meas">
+  <h2 id="detTitulo" style="font-size:15px;margin:0 0 10px;font-weight:600"></h2>
   <div class="cards">
     <div class="card hl" id="cLvl"><div class="k">Nível (75 Ω)</div>
       <div class="v"><span id="dbuv">--</span><span class="u">dBµV</span></div>
@@ -196,12 +218,49 @@ const fmt = (v, d = 1) => (v === null || v === undefined || isNaN(v)) ? '--' : N
 const fmtBer = b => b === null || b === undefined ? '--' : b < 1e-12 ? '< 1e-12' : b.toExponential(1);
 const color = c => ({ ok: '#3fb950', warn: '#d29922', bad: '#f85149' })[c] || '#8b949e';
 
-// canais UHF brasileiros
-for (let ch = 14; ch <= 51; ch++) {
-  const f = 473 + 6 * (ch - 14) + 1 / 7;
-  $('chSel').add(new Option(`${ch} – ${f.toFixed(3)} MHz`, ch));
+const CANAIS = []; for (let ch = 14; ch <= 51; ch++) CANAIS.push([ch, (473 + 6 * (ch - 14) + 1 / 7).toFixed(3)]);
+const QCOR2 = { OTIMO: '#3fb950', BOM: '#3fb950', 'NO LIMITE': '#d29922', FALHA: '#f85149', 'SEM SINAL': '#8b949e' };
+const QTXT = { OTIMO: 'ÓTIMO', BOM: 'BOM', 'NO LIMITE': 'NO LIMITE', FALHA: 'FALHA', 'SEM SINAL': 'SEM SINAL' };
+let emissoras = [], editando = false;
+
+function tabelaEmissoras(d) {
+  emissoras = d.emissoras || [];
+  const now = d.timestamp;
+  $('emTab').querySelector('tbody').innerHTML = emissoras.map(e => {
+    const q = e.qualidade, cor = QCOR2[q] || '#8b949e', velho = e.t && now - e.t > 30;
+    return `<tr data-c="${e.canal}" class="${e.canal === d.foco ? 'foco' : ''}" style="${velho ? 'opacity:.5' : ''}">
+      <td><span class="nome">${e.nome ? e.nome.replace(/</g, '&lt;') : 'Canal ' + e.canal}</span>${e.canal === d.medindo ? '<span class="lendo" title="medindo agora"></span>' : ''}
+        <div class="sub">canal ${e.canal} · ${(e.freq_hz / 1e6).toFixed(3)} MHz</div></td>
+      <td>${fmt(e.dbm)}</td><td>${fmt(e.dbuv)}</td><td>${fmt(e.cn)}</td><td>${fmt(e.mer)}</td><td>${fmtBer(e.ber)}</td>
+      <td>${e.modulacao}${e.mod_auto ? '' : ' <span class="muted">(?)</span>'}</td><td>${e.margem == null ? '--' : (e.margem > 0 ? '+' : '') + fmt(e.margem)}</td>
+      <td>${q ? `<span class="badge" style="background:${cor}26;color:${cor}">${QTXT[q] || q}</span>` : '--'}</td>
+      <td class="muted">${e.t ? 'há ' + dur(now - e.t) : 'aguardando'}</td></tr>`; }).join('');
+  $('emTab').querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => { post({ foco: +tr.dataset.c }); lastTs = 0; });
+  const f = emissoras.find(e => e.canal === d.foco);
+  $('detTitulo').textContent = f ? `Detalhes: ${f.nome ? f.nome + ' — ' : ''}canal ${f.canal} (${(f.freq_hz / 1e6).toFixed(3)} MHz)` : '';
 }
-$('chSel').add(new Option('manual', ''));
+
+function linhaEm(e = {}) {
+  const div = document.createElement('div'); div.className = 'emRow';
+  div.innerHTML = `<select>${CANAIS.map(([c, f]) => `<option value="${c}" ${c === e.canal ? 'selected' : ''}>Canal ${c} – ${f} MHz</option>`).join('')}</select>
+    <input placeholder="nome da emissora (opcional)" maxlength="40" value="${(e.nome || '').replace(/"/g, '&quot;')}">
+    <button class="sec" title="remover">✕</button>`;
+  div.querySelector('button').onclick = () => { div.remove(); $('emAdd').disabled = false; };
+  $('emLista').appendChild(div);
+  $('emAdd').disabled = $('emLista').children.length >= 8;
+}
+function abrirCfg() { editando = true; $('emLista').innerHTML = ''; emissoras.forEach(linhaEm); $('cfgBox').style.display = 'block'; }
+$('cfgToggle').onclick = e => { e.preventDefault(); editando ? ($('cfgBox').style.display = 'none', editando = false) : abrirCfg(); };
+$('emAdd').onclick = () => { const usados = [...$('emLista').querySelectorAll('select')].map(s => +s.value);
+  linhaEm({ canal: (CANAIS.find(([c]) => !usados.includes(c)) || [14])[0] }); };
+$('emCancel').onclick = () => { $('cfgBox').style.display = 'none'; editando = false; };
+$('emSalvar').onclick = async () => {
+  const lista = [...$('emLista').children].map(r => ({ canal: +r.querySelector('select').value, nome: r.querySelector('input').value.trim() }));
+  if (!lista.length) return alert('Cadastre pelo menos uma emissora.');
+  const j = await (await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ emissoras: lista }) })).json();
+  if (!j.ok) return alert(j.error);
+  $('cfgBox').style.display = 'none'; editando = false;
+};
 
 function canvas(id) {
   const c = $(id), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = +c.getAttribute('height');
@@ -378,8 +437,7 @@ function updateSystem(d) {
     $('trInfo').textContent = `${dur(tr.duracao_s)} · ${tr.pontos} pontos · ${(tr.distancia_m / 1000).toFixed(2)} km` + (tr.pontos && !tr.pontos_gps ? ' · sem GPS' : ''); }
   $('events').innerHTML = (s.eventos || []).map(e =>
     `<li><span class="t">${hora(e.t)}</span><span class="${e.nivel}">${e.msg.replace(/</g, '&lt;')}</span></li>`).join('');
-  if (first) { first = false; $('gIn').value = d.gain_db ?? 'auto';
-    if (d.channel) $('chSel').value = d.channel; else { $('chSel').value = ''; $('fIn').value = (d.freq_hz / 1e6).toFixed(6); } }
+  if (first) { first = false; $('gIn').value = d.gain_db ?? 'auto'; }
 }
 
 async function poll() {
@@ -387,6 +445,7 @@ async function poll() {
     try {
       const d = await (await fetch('/api/data', { cache: 'no-store' })).json();
       if (d.sistema) updateSystem(d);
+      if (d.emissoras) tabelaEmissoras(d);
       if (!d.metrics && !emptyDrawn) { emptyDrawn = true;
         for (const id of ['spec', 'const', 'hist']) { const [x, w, h] = canvas(id); x.fillStyle = '#8b949e'; x.font = '13px system-ui';
           x.textAlign = 'center'; x.fillText('Sem medições ainda — conecte o receptor ou use o modo demonstração', w / 2, h / 2); } }
@@ -402,10 +461,8 @@ async function post(body) {
 }
 $('apply').onclick = () => {
   const g = $('gIn').value.trim(), body = { gain_db: (g === '' || g.toLowerCase() === 'auto') ? 'auto' : parseFloat(g) };
-  if ($('fIn').value) body.freq_hz = parseFloat($('fIn').value) * 1e6; else if ($('chSel').value) body.canal = +$('chSel').value;
   post(body);
 };
-$('chSel').onchange = () => { if ($('chSel').value) $('fIn').value = ''; };
 $('calBtn').onclick = () => { const v = parseFloat($('refIn').value); if (isNaN(v)) return alert('Informe o nível injetado em dBm');
   post({ cal_ref_dbm: v }); };
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Continuar tela' : 'Pausar tela'; };

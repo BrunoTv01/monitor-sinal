@@ -151,11 +151,11 @@ NIVEL igual a 0 são descartadas.
 ## Medidor UHF ISDB-Tb (medição ao vivo)
 
 A pasta [`medidor-uhf/`](medidor-uhf/) traz um medidor de campo de TV digital com receptor
-RTL-SDR: nível em dBm e dBµV, C/N, MER e BER estimado, com painel web na porta **8081**
+RTL-SDR para até 8 emissoras: nível em dBm e dBµV, C/N, MER e BER estimado, com painel web na porta **8081**
 (não conflita com este monitor, que usa a 8080). Instalação em um comando:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BrunoTv01/monitor-sinal/main/medidor-uhf/instalar_medidor_uhf.sh | sudo bash -s -- --canal 30
+curl -fsSL https://raw.githubusercontent.com/BrunoTv01/monitor-sinal/main/medidor-uhf/instalar_medidor_uhf.sh | sudo bash -s -- --canais 24,38,39,42
 ```
 
 Detalhes em [`medidor-uhf/README.md`](medidor-uhf/README.md).

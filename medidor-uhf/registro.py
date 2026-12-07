@@ -25,7 +25,7 @@ import isdbt
 
 COLS_PADRAO = ["CH", "layer", "freq", "guard interval", "NIVEL", "C/N", "MER", "CBER", "VBER",
                "Date", "Hour", "LAT", "LONG", "SINAL"]
-COLS_EXTRA = ["dBuV_75ohm", "Qualidade", "Margem_dB", "Modulacao", "Modo", "Desvio_Hz", "Lat_graus", "Lon_graus",
+COLS_EXTRA = ["Emissora", "dBuV_75ohm", "Qualidade", "Margem_dB", "Modulacao", "Modo", "Desvio_Hz", "Lat_graus", "Lon_graus",
               "Velocidade_kmh", "Satelites", "Posicao", "Fonte_sinal", "Trajeto"]
 COLUNAS = COLS_PADRAO + COLS_EXTRA
 
@@ -62,7 +62,7 @@ def slug(nome):
     return s[:40] or "trajeto"
 
 
-def montar_linha(r, freq, pos, fonte_sinal, trajeto="", modulacao_ref="64QAM 3/4", t=None):
+def montar_linha(r, freq, pos, fonte_sinal, trajeto="", modulacao_ref="64QAM 3/4", t=None, emissora=""):
     t = t or time.time()
     mer = r.get("mer") or {}
     ber = r.get("ber") or {}
@@ -88,6 +88,7 @@ def montar_linha(r, freq, pos, fonte_sinal, trajeto="", modulacao_ref="64QAM 3/4
         "LAT": gpsmod.graus_minutos(lat),
         "LONG": gpsmod.graus_minutos(lon),
         "SINAL": classe_nivel(r["power_dbm"]),
+        "Emissora": emissora,
         "dBuV_75ohm": num(r.get("level_dbuv_75"), 1),
         "Qualidade": qualidade(margem),
         "Margem_dB": num(margem, 1),
@@ -145,7 +146,7 @@ class Registro:
         self._fechar_trajetos_abertos()
 
     # ---- medições ------------------------------------------------------------------
-    def gravar(self, r, freq, pos, fonte_sinal, modulacao="64QAM 3/4"):
+    def gravar(self, r, freq, pos, fonte_sinal, modulacao="64QAM 3/4", emissora=""):
         with self.lock:
             hoje = time.strftime("%Y-%m-%d")
             if hoje != self.dia:
@@ -154,7 +155,7 @@ class Registro:
                 self.arq_dia = ArquivoCSV(os.path.join(self.pasta_dia, hoje + ".csv"))
                 self.dia = hoje
             nome_traj = self.traj["nome"] if self.traj else ""
-            linha = montar_linha(r, freq, pos, fonte_sinal, nome_traj, modulacao)
+            linha = montar_linha(r, freq, pos, fonte_sinal, nome_traj, modulacao, emissora=emissora)
             self.arq_dia.gravar(linha)
             if self.traj:
                 self.arq_traj.gravar(linha)
@@ -188,14 +189,16 @@ class Registro:
                 with open(self._meta_path(m["id"]), "w", encoding="utf-8") as f:
                     json.dump(m, f, ensure_ascii=False, indent=1)
 
-    def iniciar(self, nome, freq):
+    def iniciar(self, nome, emissoras):
         with self.lock:
             if self.traj:
                 raise ValueError("já existe um trajeto em andamento")
             nome = (nome or "").strip() or time.strftime("Trajeto %d/%m %H:%M")
             tid = time.strftime("%Y-%m-%d_%H%M%S_") + slug(nome)
+            c0 = emissoras[0]["canal"]
             t = {"id": tid, "nome": nome, "inicio": time.time(), "fim": None,
-                 "canal": isdbt.freq_to_channel(freq), "freq_hz": freq,
+                 "canal": c0, "freq_hz": isdbt.channel_to_freq(c0),
+                 "emissoras": [dict(e) for e in emissoras],
                  "pontos": 0, "pontos_gps": 0, "distancia_m": 0.0}
             self.arq_traj = ArquivoCSV(os.path.join(self.pasta_traj, tid + ".csv"))
             self.traj = t
@@ -282,6 +285,7 @@ def ler_pontos(caminho_csv):
                 "lat": _f(row.get("Lat_graus")), "lon": _f(row.get("Lon_graus")),
                 "lat_gm": row.get("LAT", ""), "lon_gm": row.get("LONG", ""),
                 "vel": _f(row.get("Velocidade_kmh")), "canal": row.get("CH", ""),
+                "emissora": row.get("Emissora", ""),
             })
     return pts
 
@@ -293,41 +297,51 @@ def _estat(vals):
     return {"min": round(min(v), 2), "media": round(sum(v) / len(v), 2), "max": round(max(v), 2)}
 
 
+def _resumo_pontos(pts):
+    n = len(pts)
+    cont = {c: sum(1 for p in pts if p["sinal"] == c) for c in CLASSES}
+    qual = {q: sum(1 for p in pts if p["qualidade"] == q) for q in ["OTIMO", "BOM", "NO LIMITE", "FALHA", "SEM SINAL"]}
+    mods = [p["modulacao"] for p in pts if p.get("modulacao")]
+    return {
+        "pontos": n,
+        "modulacao": max(set(mods), key=mods.count) if mods else "64QAM 3/4",
+        "nivel_dbm": _estat(p["nivel"] for p in pts),
+        "nivel_dbuv": _estat(p["dbuv"] for p in pts),
+        "cn_db": _estat(p["cn"] for p in pts),
+        "mer_db": _estat(p["mer"] for p in pts),
+        "classes": {c: {"n": k, "pct": round(100 * k / n, 1) if n else 0} for c, k in cont.items()},
+        "qualidade": {c: {"n": k, "pct": round(100 * k / n, 1) if n else 0} for c, k in qual.items()},
+    }
+
+
 def relatorio(meta, caminho_csv):
     pts = ler_pontos(caminho_csv)
     dist = 0.0
     ant = None
     for p in pts:
         if p["lat"] is not None and p["lon"] is not None:
-            if ant:
+            if ant and (p["lat"], p["lon"]) != ant:
                 d = gpsmod.distancia_m(ant[0], ant[1], p["lat"], p["lon"])
                 if d < 2000:
                     dist += d
             ant = (p["lat"], p["lon"])
         p["dist_km"] = round(dist / 1000, 3)
-    n = len(pts)
-    cont = {c: sum(1 for p in pts if p["sinal"] == c) for c in CLASSES}
-    qual = {q: sum(1 for p in pts if p["qualidade"] == q) for q in ["OTIMO", "BOM", "NO LIMITE", "FALHA", "SEM SINAL"]}
-    mods = [p["modulacao"] for p in pts if p.get("modulacao")]
-    modulacao = max(set(mods), key=mods.count) if mods else "64QAM 3/4"
-    piores = sorted([p for p in pts if p["nivel"] is not None], key=lambda p: p["nivel"])[:15]
+    nomes = {f"C{e['canal']}": e.get("nome", "") for e in meta.get("emissoras", [])}
+    presentes = {p["canal"] for p in pts}
+    ordem = [f"C{e['canal']}" for e in meta.get("emissoras", []) if f"C{e['canal']}" in presentes]
+    ordem += [c for c in dict.fromkeys(p["canal"] for p in pts) if c not in ordem]
+    canais = []
+    for c in ordem:
+        sub = [p for p in pts if p["canal"] == c]
+        nome = nomes.get(c) or next((p["emissora"] for p in sub if p.get("emissora")), "")
+        canais.append({"canal": c, "nome": nome, "resumo": _resumo_pontos(sub),
+                       "piores": sorted([p for p in sub if p["nivel"] is not None], key=lambda p: p["nivel"])[:15]})
     fim = meta.get("fim") or time.time()
     return {
         "meta": meta,
-        "modulacao": modulacao,
-        "resumo": {
-            "pontos": n,
-            "pontos_gps": sum(1 for p in pts if p["lat"] is not None),
-            "distancia_km": round(dist / 1000, 2),
-            "duracao_s": round(fim - meta["inicio"]),
-            "nivel_dbm": _estat(p["nivel"] for p in pts),
-            "nivel_dbuv": _estat(p["dbuv"] for p in pts),
-            "cn_db": _estat(p["cn"] for p in pts),
-            "mer_db": _estat(p["mer"] for p in pts),
-            "classes": {c: {"n": k, "pct": round(100 * k / n, 1) if n else 0} for c, k in cont.items()},
-            "qualidade": {c: {"n": k, "pct": round(100 * k / n, 1) if n else 0} for c, k in qual.items()},
-        },
-        "piores": piores,
+        "geral": {"pontos": len(pts), "pontos_gps": sum(1 for p in pts if p["lat"] is not None),
+                  "distancia_km": round(dist / 1000, 2), "duracao_s": round(fim - meta["inicio"])},
+        "canais": canais,
         "pontos": pts,
     }
 
@@ -336,8 +350,9 @@ CORES_KML = {"BOM": "ff50b93f", "MEDIO": "ff2299d2", "LIMITROFE": "ff2266f0", "S
 
 
 def kml(meta, caminho_csv):
+    """KML para o Google Earth: rota + uma pasta por emissora (pontos coloridos pela classe)."""
     pts = [p for p in ler_pontos(caminho_csv) if p["lat"] is not None]
-    esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;")
+    esc = lambda v: str(v).replace("&", "&amp;").replace("<", "&lt;")
     out = io.StringIO()
     out.write('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>\n')
     out.write(f"<name>{esc(meta['nome'])}</name>\n")
@@ -349,13 +364,20 @@ def kml(meta, caminho_csv):
         coords = " ".join(f"{p['lon']:.6f},{p['lat']:.6f},0" for p in pts)
         out.write(f'<Placemark><name>Rota</name><styleUrl>#rota</styleUrl><LineString><tessellate>1</tessellate>'
                   f'<coordinates>{coords}</coordinates></LineString></Placemark>\n')
-    out.write("<Folder><name>Medições</name>\n")
-    for p in pts:
-        desc = (f"{p['data']} {p['hora']}<br/>Nível: {p['nivel']} dBm ({p['dbuv']} dBµV)<br/>"
-                f"C/N: {p['cn']} dB<br/>MER: {p['mer']} dB<br/>Sinal: {p['sinal']} · Qualidade: {p['qualidade']}")
-        st = (p["sinal"] or "SEM SINAL").replace(" ", "_")
-        out.write(f"<Placemark><name>{esc(p['nivel'])} dBm</name><styleUrl>#{st}</styleUrl>"
-                  f"<description><![CDATA[{desc}]]></description>"
-                  f"<Point><coordinates>{p['lon']:.6f},{p['lat']:.6f},0</coordinates></Point></Placemark>\n")
-    out.write("</Folder></Document></kml>\n")
+    canais = list(dict.fromkeys(p["canal"] for p in pts))
+    for ci, canal in enumerate(canais):
+        sub = [p for p in pts if p["canal"] == canal]
+        nome = next((p["emissora"] for p in sub if p.get("emissora")), "")
+        vis = 1 if ci == 0 else 0                     # só a 1ª emissora visível ao abrir
+        out.write(f"<Folder><name>{esc(canal)} {esc(nome)}</name><visibility>{vis}</visibility>\n")
+        for p in sub:
+            desc = (f"{esc(canal)} {esc(nome)}<br/>{p['data']} {p['hora']}<br/>"
+                    f"Nível: {p['nivel']} dBm ({p['dbuv']} dBµV)<br/>C/N: {p['cn']} dB<br/>MER: {p['mer']} dB<br/>"
+                    f"Sinal: {p['sinal']} · Qualidade: {p['qualidade']}")
+            st = (p["sinal"] or "SEM SINAL").replace(" ", "_")
+            out.write(f"<Placemark><visibility>{vis}</visibility><name>{esc(p['nivel'])} dBm</name>"
+                      f"<styleUrl>#{st}</styleUrl><description><![CDATA[{desc}]]></description>"
+                      f"<Point><coordinates>{p['lon']:.6f},{p['lat']:.6f},0</coordinates></Point></Placemark>\n")
+        out.write("</Folder>\n")
+    out.write("</Document></kml>\n")
     return out.getvalue()

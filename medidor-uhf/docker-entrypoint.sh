@@ -4,11 +4,8 @@ set -e
 
 ARGS="--port 8080 --host 0.0.0.0 --rate ${TAXA:-3.2e6} --gain ${GANHO:-20} --cal ${CAL:--40} --ppm ${PPM:-0}"
 
-if [ -n "$FREQ" ]; then
-  ARGS="$ARGS --freq $FREQ"
-else
-  ARGS="$ARGS --canal ${CANAL:-30}"
-fi
+# até 8 emissoras: CANAIS="24,38,39,42" (CANAL mantido por compatibilidade)
+ARGS="$ARGS --canais ${CANAIS:-${CANAL:-30}}"
 
 ARGS="$ARGS --dados ${DADOS:-/dados} --gps ${GPS:-auto}"
 
